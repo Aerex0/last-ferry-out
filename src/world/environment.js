@@ -1,12 +1,11 @@
 import * as THREE from 'three';
-import { legAt } from './route.js';
-import { ZONES } from './zones.js';
+import { LEGS, legAt, sampleAtmosphere } from './route.js';
 
 const FADE_DISTANCE = 70;
 
 const ACCENTS = {
-  downtown: ['#ff2d78', '#24e0ff', '#ffb428', '#ffd9a0'],
-  harbor: ['#ff7030', '#24e0ff', '#ffb428', '#ffd9a0'],
+  downtown: ['#c8d8e4', '#8fa4b4', '#dfe8ee', '#ffd9a0'],
+  harbor: ['#ff7030', '#ff9a50', '#ffb428', '#5a6a80'],
   tunnel: ['#bfffee', '#bfffee', '#bfffee', '#bfffee'],
   boulevard: ['#ffc070', '#ffb060', '#c08050', '#ffe0b0'],
 };
@@ -47,8 +46,10 @@ function createProbeScene(zone, look) {
 export function createEnvironment({ renderer, scene }) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const maps = {};
-  for (const [zone, look] of Object.entries(ZONES)) {
-    maps[zone] = pmrem.fromScene(createProbeScene(zone, look), 0.04).texture;
+  let start = 0;
+  for (const { zone, length } of LEGS) {
+    maps[zone] = pmrem.fromScene(createProbeScene(zone, sampleAtmosphere(start + length / 2)), 0.04).texture;
+    start += length;
   }
   pmrem.dispose();
 
@@ -59,6 +60,6 @@ export function createEnvironment({ renderer, scene }) {
     scene.environmentIntensity = (0.35 + 0.65 * Math.min(1, edge / FADE_DISTANCE)) * (0.35 + atmosphere.ambient * 0.8);
   };
 
-  update(0, { zone: 'downtown', ambient: ZONES.downtown.ambient });
+  update(0, sampleAtmosphere(0));
   return { update };
 }
