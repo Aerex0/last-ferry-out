@@ -35,7 +35,7 @@ const createShaftMaterial = ({ uTime, uNoise }) =>
       void main() {
         float motes = texture2D(uNoise, vec2(vUv.x * 2.0 + uTime * 0.01, vUv.y * 0.5 + uTime * 0.03)).r;
         float rays = smoothstep(0.3, 0.7, texture2D(uNoise, vec2(vUv.x * 5.0, 0.3)).g);
-        float alpha = pow(vFacing, 2.4) * mix(0.35, 1.0, vUv.y) * smoothstep(0.0, 0.12, vUv.y) * (0.3 + motes * 0.9) * (0.45 + rays * 0.8);
+        float alpha = pow(max(vFacing, 0.0), 2.4) * mix(0.35, 1.0, vUv.y) * smoothstep(0.0, 0.12, vUv.y) * (0.3 + motes * 0.9) * (0.45 + rays * 0.8);
         gl_FragColor = vec4(vec3(0.72, 0.9, 0.92) * alpha * vReach * 0.62, 1.0);
       }`,
     blending: THREE.AdditiveBlending,
