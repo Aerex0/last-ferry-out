@@ -1,12 +1,12 @@
 import { CAR, HANDLING } from '../config.js';
 import { clamp, damp, lerp } from '../core/math.js';
 
-const { drive: DRIVE, boost: BOOST, gearTops: GEAR_TOPS } = HANDLING;
+const { drive: DRIVE, boost: BOOST, shift: SHIFT, gearTops: GEAR_TOPS } = HANDLING;
 const DOWNSHIFT_MARGIN = 3;
 
-/** Acceleration the engine asks for, in m/s²; fades to zero at the top speed. */
+/** Acceleration the engine asks for, in m/s²; fades to zero at the top speed and dips during a gear change. */
 export function engineAcceleration(player) {
-  const share = player.drifting ? DRIVE.slideShare : 1;
+  const share = (player.drifting ? DRIVE.slideShare : 1) * (player.sim.shiftTime > 0 ? SHIFT.power : 1);
   if (player.boosting) return DRIVE.boostAccel * share * fadeOut(player.speed / CAR.boostSpeed, DRIVE.boostFalloff);
   return DRIVE.accel * player.throttle * share * fadeOut(player.speed / CAR.cruiseSpeed, DRIVE.falloff);
 }
@@ -39,9 +39,11 @@ function setBoosting(player, boosting, events) {
 
 export function updateGearbox(player, dt, events) {
   let { gear } = player;
+  player.sim.shiftTime = Math.max(0, player.sim.shiftTime - dt);
   if (gear < CAR.gears && player.speed > GEAR_TOPS[gear - 1]) gear++;
   else if (gear > 1 && player.speed < GEAR_TOPS[gear - 2] - DOWNSHIFT_MARGIN) gear--;
   if (gear !== player.gear) {
+    if (gear > player.gear) player.sim.shiftTime = SHIFT.seconds;
     player.gear = gear;
     events.emit('gear', { gear });
   }
