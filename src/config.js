@@ -19,7 +19,7 @@ export const CAR = {
 
 export const RULES = {
   maxCrashes: 3,
-  startTimer: 45,
+  startTimer: 42,
   startWaveGap: 160,
   wavePanicGap: 120,
 };
