@@ -4,7 +4,7 @@ import { clamp, damp } from '../core/math.js';
 import { applyImpact, launch } from '../vehicle/physics.js';
 import { sampleAtmosphere } from '../world/route.js';
 import { OBSTACLES, footprint } from './catalog.js';
-import { deflection, sweptHit } from './collision.js';
+import { deflection, separation, sweptHit } from './collision.js';
 import { createContactShadows } from './contactShadows.js';
 import { createFallingDebris } from './fallingDebris.js';
 import { createFragments } from './fragments.js';
@@ -51,6 +51,7 @@ export function createHazards(ctx) {
   const fumes = { rise: new THREE.Vector3(0.6, 3, 0), count: 1, size: 0.7, spread: 0.8, life: 2.4, color: 0x1d1b1a };
   const impact = { heavy: false, side: 1, bite: 1 };
   const escape = { away: 1, shift: 0, bite: 1 };
+  const push = { s: 0, x: 0 };
   let plan;
   let seed = 0;
   let grace = 0;
@@ -124,6 +125,15 @@ export function createHazards(ctx) {
     obstacle.spin = -escape.away * SHOVE.spin * share;
   };
 
+  /** Keeps an obstacle that was already hit in front of or beside the car instead of inside it. */
+  const keepApart = (obstacle, player) => {
+    if (!separation(obstacle, player.s, player.x, player.y, push)) return;
+    obstacle.s += push.s;
+    obstacle.x += push.x;
+    if (push.s > Math.abs(push.x)) obstacle.forward = Math.max(obstacle.forward, player.speed);
+    place(obstacle);
+  };
+
   const strike = (obstacle, player) => {
     obstacle.hit = true;
     deflection(obstacle, player.x, escape);
@@ -168,14 +178,15 @@ export function createHazards(ctx) {
   const collide = (player) => {
     if (Math.abs(player.s - previous.s) > TELEPORT_DISTANCE) rememberCar(player);
     for (const obstacle of obstacles) {
-      if (obstacle.hit || Math.abs(obstacle.s - player.s) > 20) continue;
-      if (sweptHit(obstacle, previous.s, previous.x, previous.y, player.s, player.x, player.y)) {
+      if (obstacle.gone || Math.abs(obstacle.s - player.s) > 20) continue;
+      if (!obstacle.hit && sweptHit(obstacle, previous.s, previous.x, previous.y, player.s, player.x, player.y)) {
         if (obstacle.type !== 'ramp') strike(obstacle, player);
         else if (player.grounded) {
           obstacle.hit = true;
           launch(player, Math.min(RAMP.fastest, player.speed * RAMP.slope));
         }
       }
+      if (obstacle.hit && obstacle.heavy) keepApart(obstacle, player);
       checkNearMiss(obstacle, player);
     }
     rememberCar(player);
