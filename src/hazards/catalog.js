@@ -30,6 +30,16 @@ export const OBSTACLES = {
   ramp: type(1.4, 3, 1.1, false, 0),
 };
 
+/** Soft obstacles that break into rigid pieces: how many model parts make one piece, and its mass in kg. */
+export const LOOSE_PIECES = {
+  barricade: { partsPerPiece: Infinity, mass: 35 },
+  cones: { partsPerPiece: 1, mass: 4 },
+  sign: { partsPerPiece: Infinity, mass: 20 },
+  crates: { partsPerPiece: 3, mass: 30 },
+  poles: { partsPerPiece: 1, mass: 12 },
+  rubble: { partsPerPiece: 1, mass: 15 },
+};
+
 export const ZONE_TYPES = {
   downtown: {
     light: ['barricade', 'cones', 'sign', 'crates', 'rubble'],
