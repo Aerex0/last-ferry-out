@@ -20,14 +20,13 @@ export function formatCountdown(seconds) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
-/** 0..1 along the waypoint line, where every leg takes an equal share. */
-export function routeProgress(s) {
-  let local = Math.max(0, s) % LAP_LENGTH;
-  for (let i = 0; i < LEGS.length; i++) {
-    if (local < LEGS[i].length) return (i + local / LEGS[i].length) / LEGS.length;
-    local -= LEGS[i].length;
-  }
-  return 1;
-}
+/** 0..1 along the lap by distance. */
+export const routeProgress = (s) => (Math.max(0, s) % LAP_LENGTH) / LAP_LENGTH;
+
+/** Where each leg's waypoint sits on the same 0..1 line. */
+export const waypointStops = () => {
+  let end = 0;
+  return LEGS.map((leg) => (end += leg.length) / LAP_LENGTH);
+};
 
 export const litTicks = (rpm, count) => Math.round(Math.min(1, Math.max(0, rpm)) * count);

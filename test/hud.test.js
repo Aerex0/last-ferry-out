@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatClock, formatCountdown, formatDistance, litTicks, routeProgress, toKmh } from '../src/ui/format.js';
+import { formatClock, formatCountdown, formatDistance, litTicks, routeProgress, toKmh, waypointStops } from '../src/ui/format.js';
 import { LAP_LENGTH, LEGS } from '../src/world/route.js';
 
 test('speed converts to whole km/h and never goes negative', () => {
-  assert.equal(toKmh(78), 281);
+  assert.equal(toKmh(72), 259);
   assert.equal(toKmh(-3), 0);
 });
 
@@ -25,14 +25,15 @@ test('countdown gains tenths below ten seconds', () => {
   assert.equal(formatCountdown(-1), '0.0');
 });
 
-test('route progress gives every leg an equal share and wraps per lap', () => {
+test('route progress and waypoints are placed by distance and wrap per lap', () => {
   assert.equal(routeProgress(0), 0);
-  assert.equal(routeProgress(LEGS[0].length), 1 / LEGS.length);
-  assert.equal(routeProgress(LEGS[0].length / 2), 0.5 / LEGS.length);
+  assert.equal(routeProgress(LAP_LENGTH / 2), 0.5);
   assert.equal(routeProgress(LAP_LENGTH), 0);
+  assert.equal(waypointStops()[0], LEGS[0].length / LAP_LENGTH);
+  assert.equal(waypointStops().at(-1), 1);
 });
 
 test('rpm lights a clamped number of ticks', () => {
-  assert.equal(litTicks(0.5, 30), 15);
-  assert.equal(litTicks(1.4, 30), 30);
+  assert.equal(litTicks(0.5, 22), 11);
+  assert.equal(litTicks(1.4, 22), 22);
 });
