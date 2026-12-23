@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { detailFor } from './detailLevel.js';
 
 const SHADOW_HALF = 58;
 const SHADOW_AHEAD = 36;
@@ -9,8 +10,6 @@ export function createLighting({ scene, track, quality }) {
   const sun = new THREE.DirectionalLight();
   const fill = new THREE.HemisphereLight();
   sun.castShadow = true;
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.6;
   Object.assign(sun.shadow.camera, {
     left: -SHADOW_HALF,
     right: SHADOW_HALF,
@@ -32,8 +31,12 @@ export function createLighting({ scene, track, quality }) {
   const up = new THREE.Vector3(0, 1, 0);
 
   const resizeShadow = () => {
-    const size = Math.max(256, quality.settings.shadowMapSize);
+    const { shadowScale, softShadows } = detailFor(quality.settings);
+    const size = Math.max(256, quality.settings.shadowMapSize * shadowScale);
     if (sun.shadow.mapSize.x === size) return;
+    sun.shadow.radius = softShadows ? 2 : 1;
+    sun.shadow.bias = -0.4 / size;
+    sun.shadow.normalBias = 600 / size;
     sun.shadow.mapSize.set(size, size);
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
@@ -65,7 +68,7 @@ export function createLighting({ scene, track, quality }) {
     sun.intensity = atmosphere.sunIntensity * (1 - enclosed * 0.95);
     fill.color.fromArray(atmosphere.skyHorizon);
     fill.groundColor.fromArray(atmosphere.fogColor).multiplyScalar(0.35);
-    fill.intensity = atmosphere.ambient * 2;
+    fill.intensity = atmosphere.ambient * 2.6;
   };
 
   return { update, sunDirection: direction };
