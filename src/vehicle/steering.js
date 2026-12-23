@@ -1,0 +1,47 @@
+import { CAR, HANDLING, ROAD, laneCenter } from '../config.js';
+import { clamp, lerp } from '../core/math.js';
+import { WHEELBASE } from './vehicleBody.js';
+
+const { steering: STEERING, laneAssist: LANE, slide: SLIDE, edge: EDGE } = HANDLING;
+const MIN_HEADING_SPEED = 6;
+
+const bySpeed = ([slow, fast], speed) => lerp(slow, fast, clamp(speed / CAR.cruiseSpeed, 0, 1));
+
+/** Sideways speed the driver wants: from the stick, or back to the nearest lane centre when it is released. */
+export function targetLateralSpeed(player, controls) {
+  if (Math.abs(controls.steer) <= STEERING.deadzone) return laneAssistSpeed(player);
+  const side = Math.sign(player.steer);
+  const reach = player.drifting
+    ? SLIDE.lateralSpeed
+    : player.speed * Math.sin(bySpeed(STEERING.maxHeading, player.speed));
+  const room = Math.max(0, EDGE - side * player.x);
+  return side * Math.min(Math.abs(player.steer) * reach, room * STEERING.edgeGain);
+}
+
+function laneAssistSpeed(player) {
+  const predicted = player.x + player.lateralSpeed * LANE.lookAhead;
+  const lane = clamp(Math.round(predicted / ROAD.laneWidth + (ROAD.laneCount - 1) / 2), 0, ROAD.laneCount - 1);
+  const limit = Math.min(LANE.maxSpeed, player.speed * 0.3);
+  return clamp((laneCenter(lane) - player.x) * LANE.gain, -limit, limit);
+}
+
+/** Yaw rate (rad/s) that turns the car to the wanted heading while following the road's own bend. */
+export function targetYawRate(player, lateralSpeed, curvature) {
+  const heading = player.drifting
+    ? -player.steer * SLIDE.angle
+    : -Math.asin(clamp(lateralSpeed / Math.max(player.speed, MIN_HEADING_SPEED), -0.6, 0.6));
+  const limit = (player.speed * Math.tan(maxSteerAngle(player.speed))) / WHEELBASE;
+  return clamp((heading - player.yaw) * STEERING.headingGain, -limit, limit) + curvature * player.speed;
+}
+
+/** Front wheel angle for a yaw rate; in a slide the wheels point where the car is going. */
+export function targetSteerAngle(player, yawRate) {
+  const limit = maxSteerAngle(player.speed);
+  if (player.drifting) {
+    const travel = -Math.atan2(player.lateralSpeed, Math.max(player.speed, 1));
+    return clamp(travel - player.yaw, -limit * 2, limit * 2);
+  }
+  return clamp(Math.atan((yawRate * WHEELBASE) / Math.max(player.speed, 1)), -limit, limit);
+}
+
+const maxSteerAngle = (speed) => bySpeed(STEERING.maxAngle, speed);
