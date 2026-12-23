@@ -45,7 +45,10 @@ const RUNGS = [
     sceneryDensity: 1,
   },
 ];
-const START_RUNG = 3;
+export const QUALITY_MODES = ['auto', 'low', 'medium', 'high'];
+const MANUAL_RUNG = { low: 1, medium: 3, high: 4 };
+const STORAGE_KEY = 'last-ferry-out.quality';
+const DEFAULT_RUNG = 3;
 const MAX_DEVICE_RATIO = 1.5;
 
 const SLOW_FRAME = 0.0185;
@@ -58,6 +61,47 @@ const CALM_LIMIT = 10;
 const CALM_BACKOFF = 4;
 const MAX_FAILURES = 2;
 const SMOOTHING = 0.08;
+
+const SOFTWARE_GPU = /swiftshader|llvmpipe|softpipe|software/i;
+const STRONG_GPU = /nvidia|geforce|radeon rx|apple m\d/i;
+
+/** Boot-time rung from whatever the browser tells us; unknown values fall back to the middle. */
+export function guessRung({ gpu = '', maxTextureSize = 16384, cores = 4, mobile = false } = {}) {
+  if (SOFTWARE_GPU.test(gpu)) return 0;
+  if (maxTextureSize < 8192 || cores <= 2) return 1;
+  if (mobile) return 2;
+  if (STRONG_GPU.test(gpu) && cores >= 8) return 4;
+  return DEFAULT_RUNG;
+}
+
+function probeDevice(renderer) {
+  const gl = renderer.getContext?.();
+  if (!gl) return {};
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return {
+    gpu: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '',
+    maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+    cores: globalThis.navigator?.hardwareConcurrency,
+    mobile: globalThis.matchMedia?.('(pointer: coarse)').matches,
+  };
+}
+
+export function loadMode() {
+  try {
+    const stored = globalThis.localStorage.getItem(STORAGE_KEY);
+    return QUALITY_MODES.includes(stored) ? stored : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+function saveMode(mode) {
+  try {
+    globalThis.localStorage.setItem(STORAGE_KEY, mode);
+  } catch {
+    // Storage is unavailable or full: the choice lasts for this session only.
+  }
+}
 
 /** Pure decision logic: feed frame durations, get the rung to render at. */
 export function createGovernor(rungCount, startRung) {
@@ -112,8 +156,10 @@ export function pixelRatioFor(maxPixels, width, height, deviceRatio) {
 }
 
 export function createQuality({ renderer, events }) {
-  const governor = createGovernor(RUNGS.length, START_RUNG);
-  let rung = START_RUNG;
+  const bootRung = guessRung(probeDevice(renderer));
+  let mode = loadMode();
+  let governor = createGovernor(RUNGS.length, bootRung);
+  let rung = MANUAL_RUNG[mode] ?? bootRung;
 
   const settings = {
     get pixelRatio() {
@@ -124,20 +170,33 @@ export function createQuality({ renderer, events }) {
     const { level, maxPixels, ...values } = RUNGS[rung];
     Object.assign(settings, values);
   };
+  const moveTo = (next) => {
+    if (next === rung) return;
+    rung = next;
+    apply();
+    events.emit('quality', { settings });
+  };
   apply();
   renderer.shadowMap.enabled = true;
+
+  events.on('qualityMode', ({ mode: next }) => {
+    if (!QUALITY_MODES.includes(next)) return;
+    mode = next;
+    saveMode(mode);
+    governor = createGovernor(RUNGS.length, bootRung);
+    moveTo(MANUAL_RUNG[mode] ?? bootRung);
+  });
 
   return {
     settings,
     get level() {
       return RUNGS[rung].level;
     },
+    get mode() {
+      return mode;
+    },
     update(elapsedSeconds) {
-      const next = governor.update(elapsedSeconds);
-      if (next === rung) return;
-      rung = next;
-      apply();
-      events.emit('quality', { settings });
+      if (mode === 'auto') moveTo(governor.update(elapsedSeconds));
     },
   };
 }

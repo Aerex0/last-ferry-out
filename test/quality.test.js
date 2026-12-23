@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGovernor, createQuality, pixelRatioFor } from '../src/core/quality.js';
+import { createGovernor, createQuality, guessRung, pixelRatioFor } from '../src/core/quality.js';
 import { createEvents } from '../src/core/events.js';
 
 const run = (governor, frameTime, seconds) => {
@@ -61,4 +61,24 @@ test('emits quality with updated settings when the rung changes', () => {
   for (let i = 0; i < 400; i++) quality.update(0.03);
   assert.equal(seen[0], quality.settings);
   assert.notEqual(quality.level, 'high');
+});
+
+test('guesses a starting rung from the device', () => {
+  assert.equal(guessRung({ gpu: 'llvmpipe (LLVM 19)' }), 0);
+  assert.equal(guessRung({ gpu: 'Mali-G52', cores: 8, mobile: true }), 2);
+  assert.equal(guessRung({ gpu: 'Intel UHD Graphics', cores: 8 }), 3);
+  assert.equal(guessRung({ gpu: 'NVIDIA GeForce RTX 3060', cores: 12 }), 4);
+  assert.equal(guessRung(), 3);
+});
+
+test('a manual mode overrides the automatic one until auto is chosen again', () => {
+  const events = createEvents();
+  const quality = createQuality({ renderer: { shadowMap: {} }, events });
+  events.emit('qualityMode', { mode: 'high' });
+  for (let i = 0; i < 400; i++) quality.update(0.03);
+  assert.equal(quality.level, 'high');
+  assert.equal(quality.mode, 'high');
+  events.emit('qualityMode', { mode: 'auto' });
+  for (let i = 0; i < 400; i++) quality.update(0.03);
+  assert.equal(quality.level, 'low');
 });
