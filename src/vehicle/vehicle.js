@@ -1,23 +1,23 @@
 import * as THREE from 'three';
-import { CAR, HANDLING } from '../config.js';
+import { HANDLING } from '../config.js';
 import { clamp, damp } from '../core/math.js';
 import { createCarModel } from './carModel.js';
 import { createDamage } from './damage.js';
 import { createEmitters } from './emitters.js';
+import { createExhaustFlames } from './exhaustFlames.js';
 import { createCarLighting } from './lighting.js';
 import { WHEELS } from './wheels.js';
 
-const { visualTravel: VISUAL_TRAVEL } = HANDLING.suspension;
+const { visualTravel: VISUAL_TRAVEL, visualLean: VISUAL_LEAN } = HANDLING.suspension;
 const MAX_VISUAL_SPIN = 38;
 const LOWEST_BODY = -0.09;
 const REFLECTION_LAYER = 1;
-const ROAD_BUZZ = 0.006;
 const WING = { from: 35, range: 25, travel: 0.055, airbrake: 0.05 };
 
 /** The visible car, posed from the player's chassis transform and wheel states. */
 export function createVehicle(ctx) {
   const model = createCarModel();
-  const lighting = createCarLighting();
+  const lighting = createCarLighting(ctx);
   const object = new THREE.Group();
   object.add(model.body, model.wheels.object, lighting.object);
   for (const part of [model.body, model.wheels.object]) {
@@ -26,6 +26,8 @@ export function createVehicle(ctx) {
   ctx.scene.add(object);
 
   const emit = createEmitters(ctx, object);
+  const flames = createExhaustFlames();
+  model.body.add(flames.object);
   const damage = createDamage(ctx, model);
   const orientation = new THREE.Quaternion();
   const attitude = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -37,11 +39,9 @@ export function createVehicle(ctx) {
     object.position.set(view.position.x, 0, view.position.z);
     object.rotation.y = attitude.y;
 
-    const pace = view.grounded ? clamp(view.speed / CAR.cruiseSpeed, 0, 1) : 0;
-    const buzz = pace * ROAD_BUZZ * (Math.sin(view.s * 0.9) + Math.sin(view.s * 0.31 + 2));
-    const suspension = (view.position.y - view.y) * VISUAL_TRAVEL + buzz;
+    const suspension = (view.position.y - view.y) * VISUAL_TRAVEL;
     model.body.position.y = view.y + Math.max(LOWEST_BODY, suspension);
-    model.body.rotation.set(attitude.x * VISUAL_TRAVEL, 0, attitude.z * VISUAL_TRAVEL);
+    model.body.rotation.set(attitude.x * VISUAL_LEAN, 0, attitude.z * VISUAL_LEAN);
   };
 
   const poseWheels = (dt, view) => {
@@ -64,6 +64,7 @@ export function createVehicle(ctx) {
     poseWing(dt, view);
     model.setBraking(view.brake);
     emit(dt, view, atmosphere);
+    flames.update(dt, view);
     damage.update(dt, view);
     lighting.update(view, atmosphere, model.headlights);
   };
