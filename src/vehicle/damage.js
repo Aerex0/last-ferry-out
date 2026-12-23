@@ -2,18 +2,19 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 
 const MAX_STAGE = 3;
-const HOOD = new THREE.Vector3(0.1, 0.66, -1.3);
-const WHEEL_WELL = new THREE.Vector3(0.98, 0.2, 1.82);
+const ENGINE_VENT = new THREE.Vector3(0.55, 0.92, 1.1);
+const WHEEL_WELL = new THREE.Vector3(0.98, 0.12, 1.82);
 const BROKEN_HEADLIGHT = 1;
 
-/** One entry per stage: puffs per second, metres, seconds. */
-const SMOKE = [
+/** One entry per stage: steam, then smoke; wisps per second, metres, seconds. */
+const FUMES = [
   null,
-  { rate: 26, size: 0.2, life: 0.55, colour: 0x8f9296 },
-  { rate: 48, size: 0.28, life: 0.8, colour: 0x5c5a59 },
-  { rate: 75, size: 0.36, life: 1.3, colour: 0x2b2928 },
+  { rate: 40, size: 0.12, life: 0.35, color: 0x9a9da1 },
+  { rate: 70, size: 0.17, life: 0.5, color: 0x4a4847 },
+  { rate: 100, size: 0.22, life: 0.65, color: 0x1d1b1a },
 ];
-const SPARKS_PER_SECOND = 130;
+const FUMES_CARRIED = 0.82;
+const SPARKS_PER_SECOND = 160;
 const SPARK_BURST = 0.35;
 
 /** Visual wear from heavy hits: update(dt, view) after the car has been posed. */
@@ -21,11 +22,12 @@ export function createDamage({ events, particles }, model) {
   const position = new THREE.Vector3();
   const velocity = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
-  const options = { count: 1, spread: 0, size: 0, life: 0, color: undefined };
+  const wisp = { count: 1, spread: 0.5, size: 0, life: 0, color: 0 };
+  const spark = { count: 1, spread: 1.8 };
   let stage = 0;
   let phase = 'title';
   let time = 0;
-  let smokeOwed = 0;
+  let fumesOwed = 0;
   let sparksOwed = 0;
 
   const setStage = (next) => {
@@ -41,34 +43,26 @@ export function createDamage({ events, particles }, model) {
     phase = next;
   });
 
-  /** carried is the share of the car's speed a particle keeps; gap strings particles out over one frame's travel. */
-  const emit = (kind, from, carried, up, view, gap) => {
+  /** carried is the share of the car's speed a particle keeps; it has already fallen behind for part of the frame. */
+  const emit = (kind, from, carried, up, speed, dt, options) => {
     position.copy(from);
-    position.z += Math.random() * gap;
+    position.z += Math.random() * dt * speed * (1 - carried);
     model.body.localToWorld(position);
-    velocity.set(0, 0, -view.speed * carried).applyQuaternion(rotation);
+    velocity.set(0, 0, -speed * carried).applyQuaternion(rotation);
     velocity.y += up;
     particles.emit(kind, position, velocity, options);
   };
 
-  const smoke = (dt, view) => {
-    const { rate, size, life, colour } = SMOKE[stage];
-    smokeOwed += rate * dt;
-    options.size = size;
-    options.life = life;
-    options.color = colour;
-    options.spread = 0.35;
-    for (; smokeOwed >= 1; smokeOwed--) emit('smoke', HOOD, 1.1, 3.4, view, view.speed * dt);
+  const fumes = (dt, { speed }) => {
+    const { rate, size, life, color } = FUMES[stage];
+    Object.assign(wisp, { size, life, color });
+    for (fumesOwed += rate * dt; fumesOwed >= 1; fumesOwed--) emit('fumes', ENGINE_VENT, FUMES_CARRIED, 2.4, speed, dt, wisp);
   };
 
-  const sparks = (dt, view) => {
+  const sparks = (dt, { speed }) => {
     const bursting = Math.sin(time * 5.3) + Math.sin(time * 8.9) > SPARK_BURST;
-    sparksOwed += bursting ? SPARKS_PER_SECOND * clamp(view.speed / 30, 0, 1) * dt : 0;
-    options.size = undefined;
-    options.life = undefined;
-    options.color = undefined;
-    options.spread = 2.4;
-    for (; sparksOwed >= 1; sparksOwed--) emit('sparks', WHEEL_WELL, 0.8, 2.2, view, view.speed * dt);
+    sparksOwed += bursting ? SPARKS_PER_SECOND * clamp(speed / 30, 0, 1) * dt : 0;
+    for (; sparksOwed >= 1; sparksOwed--) emit('sparks', WHEEL_WELL, 0.45 + Math.random() * 0.45, 1, speed, dt, spark);
   };
 
   const flicker = () => {
@@ -81,7 +75,7 @@ export function createDamage({ events, particles }, model) {
     time += dt;
     model.body.updateWorldMatrix(true, false);
     model.body.getWorldQuaternion(rotation);
-    smoke(dt, view);
+    fumes(dt, view);
     if (stage >= 2) flicker();
     if (stage >= 3) sparks(dt, view);
   };
