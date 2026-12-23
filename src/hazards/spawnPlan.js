@@ -4,11 +4,13 @@ import { zoneAt } from '../world/route.js';
 import { OBSTACLES, ZONE_TYPES } from './catalog.js';
 
 export const FIRST_ROW = 220;
-/** Every row is at least this far apart, enough to move one lane over at cruise speed. */
-export const MIN_ROW_SPACING = 48;
-const EASY_ROW_SPACING = 78;
-const SPACING_JITTER = 18;
+/** Every row is at least this far apart: a second at cruise speed, of which a lane change takes 0.6. */
+export const MIN_ROW_SPACING = 70;
+const EASY_ROW_SPACING = 112;
+const SPACING_JITTER = 24;
 const RAMP_CHANCE = 0.07;
+/** Rows after a ramp that leave the same lane free, as the car cannot swerve before it has landed. */
+const ROWS_TO_LAND = 2;
 
 /**
  * Endless, deterministic rows of obstacles. Each row keeps one lane free (`gap`), at most one lane
@@ -18,12 +20,12 @@ export function createSpawnPlan(seed) {
   const random = createRandom(seed);
   let s = FIRST_ROW;
   let gap = 1;
-  let holdGap = false;
+  let rowsToHold = 0;
 
   const pick = (list) => list[Math.floor(random() * list.length)];
 
   const nextGap = () => {
-    if (holdGap) return gap;
+    if (rowsToHold > 0) return gap;
     return clamp(gap + Math.floor(random() * 3) - 1, 0, ROAD.laneCount - 1);
   };
 
@@ -64,9 +66,9 @@ export function createSpawnPlan(seed) {
     next(difficulty) {
       gap = nextGap();
       const obstacles = fillRow(s, difficulty);
-      const ramp = !holdGap && random() < RAMP_CHANCE;
+      const ramp = rowsToHold === 0 && random() < RAMP_CHANCE;
       if (ramp) obstacles.push(place('ramp', s, laneCenter(gap)));
-      holdGap = ramp;
+      rowsToHold = ramp ? ROWS_TO_LAND : Math.max(0, rowsToHold - 1);
       const row = { s, gap, obstacles };
       const spacing = lerp(EASY_ROW_SPACING, MIN_ROW_SPACING, difficulty);
       s += spacing + random() * SPACING_JITTER;
