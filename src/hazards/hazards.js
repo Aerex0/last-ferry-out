@@ -1,33 +1,42 @@
 import * as THREE from 'three';
-import { CAR, HITS, VIEW } from '../config.js';
+import { CAR, HANDLING, HITS, ROAD, VIEW } from '../config.js';
 import { clamp, damp } from '../core/math.js';
 import { applyImpact, launch } from '../vehicle/physics.js';
+import { sampleAtmosphere } from '../world/route.js';
 import { OBSTACLES, footprint } from './catalog.js';
 import { deflection, sweptHit } from './collision.js';
+import { createContactShadows } from './contactShadows.js';
 import { createFallingDebris } from './fallingDebris.js';
 import { createFragments } from './fragments.js';
+import { createImpactEffects } from './impactEffects.js';
 import { createLooseProps } from './looseProps.js';
+import { createHazardMaterial } from './materials.js';
 import { createModels } from './obstacleModels.js';
 import { createPartPool } from './partPool.js';
 import { createSpawnPlan } from './spawnPlan.js';
+import { ROCKING_SECONDS, poseLeaning, rockToRest } from './toppling.js';
 
+const { shove: SHOVE, ramp: RAMP } = HITS;
+const CAR_TONNES = HANDLING.chassis.mass / 1000;
 const NEAR_MISS_CLEARANCE = 1.3;
 const NEAR_MISS_SPEED = 20;
 const BLIP_COUNT = 40;
 const BLIP_AHEAD = 220;
 const BLIP_BEHIND = 30;
-const FIRE_INTERVAL = 0.09;
+const FIRE_INTERVAL = 0.05;
 const FIRE_RANGE = 180;
-const BLINK_RATE = 2.6;
+const BURNING_SHARE = 5;
 const TELEPORT_DISTANCE = 20;
-const BURST_CARRY = 0.85;
 
 /** Obstacles on the road: spawning, collisions and drawing. */
 export function createHazards(ctx) {
   const { scene, track, events, particles } = ctx;
-  const parts = createPartPool(scene);
-  const models = createModels();
+  const { meshes, models } = createModels();
+  const uniforms = { uNoise: { value: particles.noise }, uWetness: { value: 0 }, uTime: { value: 0 } };
+  const parts = createPartPool(scene, meshes, createHazardMaterial(uniforms));
+  const shadows = createContactShadows(scene);
   const fragments = createFragments(ctx, parts);
+  const effects = createImpactEffects(ctx, fragments);
   const props = createLooseProps(track, parts, models);
   const obstacles = [];
   const spare = [];
@@ -35,55 +44,46 @@ export function createHazards(ctx) {
   const blips = Array.from({ length: BLIP_COUNT }, () => ({ s: 0, x: 0, heavy: false, active: false }));
   const previous = { s: 0, x: 0, y: 0 };
   const extent = {};
+  const atmosphere = {};
   const position = new THREE.Vector3();
-  const rise = new THREE.Vector3(0, 2.5, 0);
-  const carried = new THREE.Vector3();
   const matrix = new THREE.Matrix4();
-  const off = new THREE.Color(0.12, 0.05, 0.01);
-  const fireOptions = { count: 2, size: 0.9, spread: 0.5, life: 0.5 };
-  const smokeOptions = { count: 1, size: 1.8, spread: 0.6, life: 2 };
-  const sparkOptions = { count: 24, spread: 1.5, size: 0.35, life: 0.6 };
-  const burstOptions = { count: 5, size: 0.9, spread: 2.2, life: 0.6 };
+  const flames = { rise: new THREE.Vector3(0, 1.5, 0), count: 2, size: 0.55, spread: 0.7, life: 0.55 };
+  const fumes = { rise: new THREE.Vector3(0.6, 3, 0), count: 1, size: 0.7, spread: 0.8, life: 2.4, color: 0x1d1b1a };
   const impact = { heavy: false, side: 1, bite: 1 };
   const escape = { away: 1, shift: 0, bite: 1 };
   let plan;
   let seed = 0;
   let grace = 0;
-  let time = 0;
   let fireWait = 0;
+  let blipCount = 0;
 
   const place = (obstacle) => {
     track.toWorld(obstacle.s, obstacle.x, 0, position);
-    obstacle.matrix.makeRotationY(track.yaw(obstacle.s) + obstacle.angle).setPosition(position);
+    const yaw = track.yaw(obstacle.s) + obstacle.angle;
+    if (obstacle.tilt === 0) obstacle.matrix.makeRotationY(yaw).setPosition(position);
+    else poseLeaning(obstacle.matrix, position, yaw, obstacle.axis, rockToRest(obstacle.tilt, obstacle.landedFor), obstacle);
   };
 
-  const add = (type, s, x, angle, variant) => {
-    const obstacle = spare.pop() ?? { matrix: new THREE.Matrix4() };
-    const { halfWidth, halfLength, height, heavy } = OBSTACLES[type];
-    Object.assign(obstacle, {
-      type,
-      s,
-      x,
-      angle,
-      variant,
-      halfWidth,
-      halfLength,
-      height,
-      heavy,
-      model: models[type][variant % models[type].length],
-      burning: type === 'car' && variant % 5 === 0,
-      hit: false,
-      passed: false,
-      gone: false,
-      forward: 0,
-      drift: 0,
-      spin: 0,
-    });
+  const add = ({ type, s, x, angle, variant }) => {
+    const obstacle = spare.pop() ?? { matrix: new THREE.Matrix4(), axis: new THREE.Vector3() };
+    const { madeOf, halfWidth, halfLength, height, heavy, tonnes } = OBSTACLES[type];
+    const model = models[type][variant % models[type].length];
+    const burning = type === 'car' && variant % BURNING_SHARE === 0;
+    Object.assign(obstacle, { type, s, x, angle, variant, madeOf, halfWidth, halfLength, height, heavy, tonnes, model, burning });
+    Object.assign(obstacle, { hit: false, passed: false, gone: false, forward: 0, drift: 0, spin: 0, tilt: 0, landedFor: 0 });
     place(obstacle);
     obstacles.push(obstacle);
+    return obstacle;
   };
 
-  const debris = createFallingDebris(ctx, { models, parts, fragments, rows, land: add });
+  /** A fallen piece has just hit the road and still has to come to rest. */
+  const land = (piece) => {
+    const obstacle = add(piece);
+    obstacle.tilt = piece.tilt;
+    obstacle.axis.copy(piece.axis);
+  };
+
+  const debris = createFallingDebris(ctx, { models, parts, fragments, effects, rows, land });
 
   const reset = () => {
     seed += 1;
@@ -102,7 +102,7 @@ export function createHazards(ctx) {
     while (plan.nextS < player.s + VIEW.ahead) {
       const row = plan.next(difficulty);
       rows.push(row);
-      for (const { type, s, x, angle, variant } of row.obstacles) add(type, s, x, angle, variant);
+      for (const obstacle of row.obstacles) add(obstacle);
     }
     while (rows.length > 1 && rows[1].s < player.s - VIEW.behind) rows.shift();
   };
@@ -116,63 +116,35 @@ export function createHazards(ctx) {
     obstacles.length = kept;
   };
 
-  const shatter = (obstacle, player) => {
-    const yaw = track.yaw(obstacle.s);
-    const away = Math.sign(obstacle.x - player.x) || 1;
-    for (const part of obstacle.model) {
-      const fragment = fragments.claim();
-      matrix.multiplyMatrices(obstacle.matrix, part.matrix);
-      matrix.decompose(fragment.position, fragment.quaternion, fragment.scale);
-      const forward = player.speed * (0.45 + Math.random() * 0.6);
-      const sideways = away * Math.random() * 9 + (Math.random() - 0.5) * 8;
-      fragment.velocity.set(
-        -Math.sin(yaw) * forward + Math.cos(yaw) * sideways,
-        3 + Math.random() * 8,
-        -Math.cos(yaw) * forward - Math.sin(yaw) * sideways,
-      );
-      fragment.mesh = part.mesh;
-      fragment.color.copy(part.color);
-      fragment.axis.randomDirection();
-      fragment.spin = 4 + Math.random() * 10;
-      fragment.radius = 0.1;
-      fragment.life = 1.4 + Math.random();
-      fragment.puff = false;
-    }
-  };
-
-  /** Pushes a hard obstacle out of the car's way so the two part instead of overlapping. */
+  /** Shares the blow by weight and sends the obstacle to the side the car is not leaving by. */
   const pushAside = (obstacle, player) => {
-    const { settle, clearance, forward, spin } = HITS.shove;
-    const bulk = Math.max(1, obstacle.halfLength / 2.3);
-    obstacle.forward = (player.speed * forward) / bulk;
-    obstacle.drift = -escape.away * settle * (escape.shift * 0.5 + clearance);
-    obstacle.spin = (-escape.away * spin) / bulk;
+    const share = CAR_TONNES / (CAR_TONNES + obstacle.tonnes);
+    obstacle.forward = player.speed * 2 * share;
+    obstacle.drift = -escape.away * SHOVE.apart * (escape.shift * 0.5 + SHOVE.clearance) * 2 * share;
+    obstacle.spin = -escape.away * SHOVE.spin * share;
   };
 
   const strike = (obstacle, player) => {
     obstacle.hit = true;
     deflection(obstacle, player.x, escape);
-    const strength = clamp(player.speed / CAR.boostSpeed, 0, 1);
-    if (!obstacle.heavy) {
-      if (!props.scatter(obstacle, player)) shatter(obstacle, player);
-      obstacle.gone = true;
-    } else if (grace > 0) {
+    if (obstacle.heavy && grace > 0) {
       pushAside(obstacle, player);
       return;
     }
+    const strength = clamp(player.speed / CAR.boostSpeed, 0, 1);
+    effects.crash(obstacle, player, strength);
     impact.heavy = obstacle.heavy;
     impact.side = -escape.away;
     impact.bite = escape.bite;
+    if (!obstacle.heavy) {
+      props.scatter(obstacle, player);
+      obstacle.gone = true;
+    }
     applyImpact(player, impact);
     if (obstacle.heavy) {
       grace = HITS.grace;
       pushAside(obstacle, player);
     }
-    track.toWorld(player.s + CAR.length / 2, player.x, player.y + 0.6, position);
-    const yaw = track.yaw(player.s);
-    carried.set(-Math.sin(yaw), 0, -Math.cos(yaw)).multiplyScalar(player.speed * BURST_CARRY).add(rise);
-    particles.emit(obstacle.heavy ? 'sparks' : 'chunk', position, carried, sparkOptions);
-    particles.emit('dust', position, carried, burstOptions);
     events.emit('impact', { heavy: obstacle.heavy, s: obstacle.s, x: obstacle.x, y: player.y, strength });
   };
 
@@ -201,7 +173,7 @@ export function createHazards(ctx) {
         if (obstacle.type !== 'ramp') strike(obstacle, player);
         else if (player.grounded) {
           obstacle.hit = true;
-          launch(player, HITS.rampLaunch);
+          launch(player, Math.min(RAMP.fastest, player.speed * RAMP.slope));
         }
       }
       checkNearMiss(obstacle, player);
@@ -209,53 +181,65 @@ export function createHazards(ctx) {
     rememberCar(player);
   };
 
-  const shove = (obstacle, dt) => {
-    if (Math.abs(obstacle.drift) < 0.05) return;
-    const { settle } = HITS.shove;
+  const slide = (obstacle, dt) => {
+    const speed = Math.hypot(obstacle.forward, obstacle.drift);
+    if (speed < 0.05) return;
+    const kept = Math.max(0, 1 - (SHOVE.friction * dt) / speed);
     obstacle.s += obstacle.forward * dt;
-    obstacle.x += obstacle.drift * dt;
+    obstacle.x = clamp(obstacle.x + obstacle.drift * dt, -ROAD.halfWidth, ROAD.halfWidth);
     obstacle.angle += obstacle.spin * dt;
-    obstacle.forward = damp(obstacle.forward, 0, settle, dt);
-    obstacle.drift = damp(obstacle.drift, 0, settle, dt);
-    obstacle.spin = damp(obstacle.spin, 0, settle, dt);
+    obstacle.forward *= kept;
+    obstacle.drift *= kept;
+    obstacle.spin = damp(obstacle.spin, 0, SHOVE.spinFade, dt);
+    place(obstacle);
+    effects.scrape(position, obstacle.madeOf, speed);
+  };
+
+  const settle = (obstacle, dt) => {
+    obstacle.landedFor += dt;
+    if (obstacle.landedFor > ROCKING_SECONDS) obstacle.tilt = 0;
     place(obstacle);
   };
 
   const burn = (obstacle) => {
-    track.toWorld(obstacle.s, obstacle.x, 1.1, position);
-    particles.emit('fire', position, rise, fireOptions);
-    if (Math.random() < 0.35) particles.emit('smoke', position, rise, smokeOptions);
+    position.set((Math.random() - 0.5) * 0.9, 0.85, -1.3).applyMatrix4(obstacle.matrix);
+    particles.emit('fire', position, flames.rise, flames);
+    position.y += 1;
+    if (Math.random() < 0.45) particles.emit('smoke', position, fumes.rise, fumes);
   };
 
   const drawObstacles = (player, dt) => {
     fireWait -= dt;
     const flare = fireWait <= 0;
     if (flare) fireWait = FIRE_INTERVAL;
-    const lit = (time * BLINK_RATE) % 1 < 0.55;
     for (const obstacle of obstacles) {
-      shove(obstacle, dt);
+      if (obstacle.tilt > 0) settle(obstacle, dt);
+      slide(obstacle, dt);
       const ahead = obstacle.s - player.s;
       if (ahead > VIEW.ahead) continue;
       for (const part of obstacle.model) {
-        matrix.multiplyMatrices(obstacle.matrix, part.matrix);
-        parts.add(part.mesh, matrix, part.blink && !lit ? off : part.color);
+        parts.add(part.mesh, matrix.multiplyMatrices(obstacle.matrix, part.matrix), part.color);
       }
+      shadows.add(obstacle.matrix, obstacle.halfWidth, obstacle.halfLength);
       if (flare && obstacle.burning && ahead > -10 && ahead < FIRE_RANGE) burn(obstacle);
     }
   };
 
+  const showBlip = ({ s, x, type }, player) => {
+    const ahead = s - player.s;
+    if (blipCount === BLIP_COUNT || type === 'ramp' || ahead > BLIP_AHEAD || ahead < -BLIP_BEHIND) return;
+    const blip = blips[blipCount++];
+    blip.s = s;
+    blip.x = x;
+    blip.heavy = OBSTACLES[type].heavy;
+    blip.active = true;
+  };
+
   const updateBlips = (player) => {
-    let count = 0;
-    for (const obstacle of obstacles) {
-      const ahead = obstacle.s - player.s;
-      if (count === BLIP_COUNT || ahead > BLIP_AHEAD || ahead < -BLIP_BEHIND) continue;
-      const blip = blips[count++];
-      blip.s = obstacle.s;
-      blip.x = obstacle.x;
-      blip.heavy = obstacle.heavy;
-      blip.active = obstacle.type !== 'ramp';
-    }
-    while (count < BLIP_COUNT) blips[count++].active = false;
+    blipCount = 0;
+    for (const obstacle of obstacles) showBlip(obstacle, player);
+    for (const piece of debris.pieces) if (piece.active) showBlip(piece, player);
+    for (let i = blipCount; i < BLIP_COUNT; i++) blips[i].active = false;
   };
 
   reset();
@@ -275,13 +259,16 @@ export function createHazards(ctx) {
 
     /** Every frame: moving pieces and drawing. */
     draw(dt, view, run) {
-      time += dt;
+      uniforms.uTime.value += dt;
+      uniforms.uWetness.value = sampleAtmosphere(view.s, atmosphere).wetness;
       parts.begin();
+      shadows.begin();
       drawObstacles(view, dt);
       fragments.update(dt);
       props.update(dt, view, obstacles);
       debris.update(dt, view, run);
       parts.end();
+      shadows.end();
     },
   };
 }

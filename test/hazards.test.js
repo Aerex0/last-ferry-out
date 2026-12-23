@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { CAR, ROAD, laneCenter } from '../src/config.js';
+import { CAR, HITS, ROAD, laneCenter } from '../src/config.js';
 import { OBSTACLES, ZONE_TYPES, footprint } from '../src/hazards/catalog.js';
 import { deflection, sweptHit } from '../src/hazards/collision.js';
 import { createHazards } from '../src/hazards/hazards.js';
 import { FIRST_ROW, MIN_ROW_SPACING, createSpawnPlan, keepClearMask } from '../src/hazards/spawnPlan.js';
 import { createEvents } from '../src/core/events.js';
-import { createPlayer, placePlayer, stepPlayer } from '../src/vehicle/physics.js';
-import { zoneAt } from '../src/world/route.js';
+import { createPlayer, launch, placePlayer, stepPlayer } from '../src/vehicle/physics.js';
+import { LAP_LENGTH, zoneAt } from '../src/world/route.js';
 import { createTrack } from '../src/world/track.js';
 
 const rowsFor = (seed, difficulty, count = 300) => {
@@ -31,7 +31,7 @@ test('there is always a reachable, lane-wide gap', () => {
         for (const obstacle of solid) {
           const { halfX } = footprint(obstacle.type, obstacle.angle);
           const clearance = Math.abs(obstacle.x - laneCenter(row.gap)) - halfX - CAR.width / 2;
-          assert.ok(clearance > 0, `${obstacle.type} blocks the gap at ${row.s}`);
+          assert.ok(clearance > 0.5, `${obstacle.type} blocks the gap at ${row.s}`);
         }
         if (previous) {
           assert.ok(Math.abs(row.gap - previous.gap) <= 1);
@@ -39,6 +39,62 @@ test('there is always a reachable, lane-wide gap', () => {
         }
         previous = row;
       }
+    }
+  }
+});
+
+test('after a ramp the same lane stays free until the car has landed', () => {
+  const rows = rowsFor(5, 1, 1000);
+  const ramps = rows.flatMap((row, i) => (row.obstacles.some(({ type }) => type === 'ramp') ? [i] : []));
+  assert.ok(ramps.length > 20);
+  for (const i of ramps.filter((index) => index + 2 < rows.length)) {
+    assert.equal(rows[i + 1].gap, rows[i].gap);
+    assert.equal(rows[i + 2].gap, rows[i].gap);
+  }
+});
+
+/** Drives one lap in the free lanes, turning in only `reaction` seconds after passing a row; returns what it hit. */
+function followFreeLanes(seed, difficulty, { boost, reaction }) {
+  const track = createTrack();
+  const events = createEvents();
+  const plan = createSpawnPlan(seed);
+  const rows = [];
+  while (plan.nextS < LAP_LENGTH) rows.push(plan.next(difficulty));
+  for (const row of rows) {
+    row.obstacles = row.obstacles.map((obstacle) => ({ ...OBSTACLES[obstacle.type], ...obstacle }));
+    row.end = row.s + Math.max(...row.obstacles.map(({ type, angle }) => (type === 'ramp' ? 0 : footprint(type, angle).halfS)));
+  }
+  const player = createPlayer();
+  placePlayer(player, track, { s: 60, speed: boost ? CAR.boostSpeed : CAR.cruiseSpeed });
+  const hits = [];
+  let next = 0;
+  let wait = 0;
+  while (next < rows.length - 1) {
+    if (player.s > rows[next].end + CAR.length / 2) {
+      next += 1;
+      wait = reaction;
+    }
+    wait -= 1 / 60;
+    const aside = laneCenter(rows[next].gap) - (player.x + player.lateralSpeed * 0.2);
+    const steer = wait > 0 || Math.abs(aside) < 0.5 ? 0 : Math.sign(aside);
+    if (boost) player.boost = 1;
+    const { s, x, y } = player;
+    stepPlayer(player, { steer, throttle: 1, brake: 0, handbrake: false, boost }, 1 / 60, { track, events });
+    for (const obstacle of rows.slice(Math.max(0, next - 1), next + 2).flatMap((row) => row.obstacles)) {
+      if (obstacle.hit || !sweptHit(obstacle, s, x, y, player.s, player.x, player.y)) continue;
+      obstacle.hit = true;
+      if (obstacle.type === 'ramp') launch(player, HITS.ramp.fastest);
+      else hits.push(`${obstacle.type} at ${Math.round(obstacle.s)}`);
+    }
+  }
+  return hits;
+}
+
+test('the free lanes can be driven at cruise and boost speed, jumps and bends included', () => {
+  for (let seed = 1; seed <= 4; seed++) {
+    for (const difficulty of [0, 1]) {
+      assert.deepEqual(followFreeLanes(seed, difficulty, { boost: false, reaction: 0.3 }), []);
+      assert.deepEqual(followFreeLanes(seed, difficulty, { boost: true, reaction: 0.1 }), []);
     }
   }
 });
@@ -87,6 +143,18 @@ test('a turned obstacle is tested in its own frame', () => {
   const bus = { s: 100, x: 0, angle: 0.5, halfWidth: 1.45, halfLength: 4.75, height: 2.6 };
   assert.ok(sweptHit(bus, 103, -1.6, 0, 103.1, -1.6, 0));
   assert.ok(!sweptHit(bus, 104, 4, 0, 104.1, 4, 0));
+});
+
+test('a car in the next lane never touches an obstacle, however it is turned', () => {
+  for (const [type, shape] of Object.entries(OBSTACLES)) {
+    const { angle = 0, angleJitter, lanes } = shape;
+    const beside = ((lanes + 1) * ROAD.laneWidth) / 2;
+    for (const turn of [angle + angleJitter, -angle - angleJitter]) {
+      const obstacle = { ...shape, s: 100, x: 0, angle: turn };
+      assert.ok(!sweptHit(obstacle, 80, beside, 0, 120, beside, 0), type);
+      assert.ok(sweptHit(obstacle, 80, 0, 0, 120, 0, 0), type);
+    }
+  }
 });
 
 test('a car is deflected to the nearer side, but never off the road', () => {
