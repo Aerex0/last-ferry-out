@@ -1,4 +1,6 @@
-import { CAR } from '../config.js';
+import { CAR, HANDLING, HITS } from '../config.js';
+import { clamp } from '../core/math.js';
+import { footprint } from './catalog.js';
 
 const CAR_HALF_WIDTH = CAR.width / 2;
 const CAR_HALF_LENGTH = CAR.length / 2;
@@ -34,4 +36,23 @@ export function sweptHit(obstacle, s0, x0, y0, s1, x1, y1) {
     clip(ds0 * cos - dx0 * sin, ds1 * cos - dx1 * sin, obstacle.halfLength + CAR_HALF_LENGTH) &&
     clip(ds0 * sin + dx0 * cos, ds1 * sin + dx1 * cos, obstacle.halfWidth + CAR_HALF_WIDTH)
   );
+}
+
+const extent = {};
+
+/**
+ * How a car at x gets around the obstacle it just hit: `away` is the free side (-1 left, 1 right), `shift` the
+ * metres needed to clear it, `bite` 0 (glancing) .. 1 (head-on).
+ */
+export function deflection(obstacle, x, target) {
+  const reach = footprint(obstacle.type, obstacle.angle, extent).halfX + CAR_HALF_WIDTH;
+  const toLeft = x - (obstacle.x - reach);
+  const toRight = obstacle.x + reach - x;
+  const leftBlocked = x - toLeft < -HANDLING.edge;
+  const rightBlocked = x + toRight > HANDLING.edge;
+  if (leftBlocked !== rightBlocked) target.away = leftBlocked ? 1 : -1;
+  else target.away = toRight < toLeft ? 1 : -1;
+  target.shift = target.away > 0 ? toRight : toLeft;
+  target.bite = clamp(target.shift / HITS.fullBiteOverlap, 0, 1);
+  return target;
 }
