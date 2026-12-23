@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createAssets } from './assets/assets.js';
 import { createAudio } from './audio/audio.js';
 import { createChaseCamera } from './camera/chaseCamera.js';
 import { createEvents } from './core/events.js';
@@ -18,6 +19,7 @@ import { sampleAtmosphere } from './world/route.js';
 import { createTrack } from './world/track.js';
 import { createWorld } from './world/world.js';
 
+const LATER_ZONES = ['tunnel', 'boulevard', 'harbor'];
 const FIXED_STEP = 1 / 60;
 const MAX_FRAME_TIME = 0.1;
 
@@ -34,6 +36,9 @@ const ctx = {
   track: createTrack(),
   quality: createQuality({ renderer, events }),
 };
+
+ctx.assets = createAssets(ctx);
+await ctx.assets.load('downtown');
 
 ctx.particles = createParticles(ctx);
 const world = createWorld(ctx);
@@ -76,6 +81,8 @@ const resize = () => {
 new ResizeObserver(resize).observe(canvas);
 events.on('quality', resize);
 resize();
+
+for (const zone of LATER_ZONES) ctx.assets.load(zone).then(() => events.emit('zoneAssets', { zone }));
 
 const atmosphere = sampleAtmosphere(0);
 let previousTime = performance.now();
