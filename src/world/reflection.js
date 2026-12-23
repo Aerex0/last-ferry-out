@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { detailFor } from './detailLevel.js';
 
 const MIN_WETNESS = 0.05;
 
@@ -60,7 +61,7 @@ export function createReflection({ renderer, scene, camera, quality }, road, uni
   };
 
   const update = (wetness) => {
-    const size = quality.settings.reflectionSize;
+    const size = quality.settings.reflectionSize * detailFor(quality.settings).reflectionScale;
     const active = size > 0 && wetness > MIN_WETNESS;
     uniforms.uHasReflection.value = active ? 1 : 0;
     pending = active;
