@@ -29,14 +29,14 @@
   <script>
     const showFailure = (message) => {
       const root = document.documentElement;
-      if (root.classList.contains('ready')) return;
+      if (root.classList.contains('ready') || root.classList.contains('failed')) return;
       root.classList.add('failed');
       document.querySelector('#loading span').textContent = message;
     };
     if (!document.createElement('canvas').getContext('webgl2')) {
       showFailure('This game needs WebGL2. Turn on hardware acceleration or try an up-to-date browser.');
     }
-    window.addEventListener('error', () => showFailure('The game could not start. Reload the page to try again.'));
+    window.addEventListener('error', ({ message }) => showFailure(`The game could not start. Reload the page to try again. (${message})`));
   </script>
   <script type="module" src="src/main.js" onerror="showFailure('The game could not load. Check your connection and reload.')"></script>
 </body>
