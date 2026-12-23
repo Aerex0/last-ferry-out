@@ -1,44 +1,39 @@
-/** Obstacle footprints in their own frame: half width across, half length along, height in metres. */
-const type = (halfWidth, halfLength, height, heavy, angleJitter, lanes = 1) => ({
+/** Half width across, half length along and height in metres, in the obstacle's own frame. No tonnes: it gives way. */
+const type = (madeOf, halfWidth, halfLength, height, tonnes, angleJitter, lanes = 1) => ({
+  madeOf,
   halfWidth,
   halfLength,
   height,
-  heavy,
+  tonnes,
+  heavy: tonnes > 0,
   angleJitter,
   lanes,
 });
 
 export const OBSTACLES = {
-  barricade: type(1.4, 0.4, 1.1, false, 0.2),
-  cones: type(1.3, 1.3, 0.8, false, 0.3),
-  sign: type(0.7, 0.4, 2, false, 0.3),
-  crates: type(1.1, 1.1, 1.5, false, 0.5),
-  poles: type(1.4, 1.5, 0.8, false, 0.4),
-  rubble: type(1.3, 1.1, 0.5, false, 0.6),
-  glassPile: type(1.2, 1.1, 0.4, false, 0.6),
+  barricade: type('plastic', 1.2, 0.45, 1.4, 0, 0.2),
+  cones: type('plastic', 1.3, 1.3, 0.75, 0, 0.3),
+  sign: type('plastic', 0.7, 0.5, 1.9, 0, 0.3),
+  crates: type('wood', 1.1, 1.1, 1.7, 0, 0.5),
+  poles: type('metal', 1.4, 1.5, 0.5, 0, 0.4),
+  rubble: type('stone', 1.3, 1.1, 0.4, 0, 0.6),
+  glassPile: type('glass', 1.2, 1.1, 0.35, 0, 0.6),
 
-  car: type(1, 2.3, 1.5, true, 0.25),
-  bus: { ...type(1.45, 4.75, 2.6, true, 0.06, 2), angle: 0.5 },
-  jersey: type(1.5, 0.45, 1.05, true, 0.12),
-  slab: type(1.45, 1.1, 1.7, true, 0.2),
-  scaffold: type(3.2, 1.2, 2.2, true, 0.08, 2),
-  palm: type(3.4, 0.7, 1, true, 0.08, 2),
-  rock: type(1.45, 1.3, 1.7, true, 0.3),
-  chunk: type(1.3, 1.3, 1.6, true, 0.3),
-  girder: type(1.55, 0.6, 0.9, true, 0.2),
+  car: type('metal', 0.95, 2.25, 1.45, 1.4, 0.25),
+  bus: { ...type('metal', 1.3, 6, 2.8, 11, 0.05, 2), angle: 0.3 },
+  jersey: type('stone', 1.5, 0.35, 0.85, 1.8, 0.12),
+  slab: type('stone', 1.45, 1.2, 1.5, 3, 0.2),
+  scaffold: type('metal', 3.2, 1.2, 2, 0.9, 0.08, 2),
+  palm: type('wood', 3.4, 0.6, 0.9, 1.2, 0.08, 2),
+  rock: type('stone', 1.4, 1.3, 1.6, 6, 0.3),
+  chunk: type('stone', 1.35, 1.2, 1.4, 4, 0.3),
+  girder: type('metal', 1.55, 0.6, 0.8, 1, 0.2),
 
-  ramp: type(1.4, 3, 1.1, false, 0),
+  ramp: type('stone', 1.45, 3.25, 0.55, 0, 0),
 };
 
-/** Soft obstacles that break into rigid pieces: how many model parts make one piece, and its mass in kg. */
-export const LOOSE_PIECES = {
-  barricade: { partsPerPiece: Infinity, mass: 35 },
-  cones: { partsPerPiece: 1, mass: 4 },
-  sign: { partsPerPiece: Infinity, mass: 20 },
-  crates: { partsPerPiece: 3, mass: 30 },
-  poles: { partsPerPiece: 1, mass: 12 },
-  rubble: { partsPerPiece: 1, mass: 15 },
-};
+/** Soft obstacles whose parts fly off as rigid pieces, with the mass of one piece in kg. */
+export const LOOSE_MASS = { barricade: 35, cones: 5, sign: 20, crates: 45, poles: 12, rubble: 25 };
 
 export const ZONE_TYPES = {
   downtown: {
@@ -63,7 +58,7 @@ export const ZONE_TYPES = {
 export function footprint(name, angle, target = {}) {
   const { halfWidth, halfLength } = OBSTACLES[name];
   const sin = Math.abs(Math.sin(angle));
-  const cos = Math.cos(angle);
+  const cos = Math.abs(Math.cos(angle));
   target.halfX = halfWidth * cos + halfLength * sin;
   target.halfS = halfLength * cos + halfWidth * sin;
   return target;
