@@ -1,56 +1,48 @@
-import { RULES } from '../config.js';
 import { LEGS, legAt } from '../world/route.js';
 import { createElement, onChange, textBinding } from './dom.js';
-import { formatCountdown, formatDistance, routeProgress } from './format.js';
+import { formatCountdown, formatDistance, routeProgress, waypointStops } from './format.js';
 import { icon } from './icons.js';
 
 const URGENT_SECONDS = 10;
 
-const waypoint = (leg, i) => `
-  <li style="--at: ${(i + 1) / LEGS.length}">
+const waypoint = (stops) => (leg, i) => `
+  <li style="--at: ${stops[i]}">
     <span class="waypoint-icon">${icon(leg.icon)}</span>
     <span class="waypoint-name">${leg.waypoint}</span>
   </li>`;
 
-const MARKUP = `
+const markup = () => `
   <header class="banner">
-    <div class="banner-head panel">
-      <div class="banner-leg">
-        <span class="label">Escape route</span>
-        <strong class="leg-name"></strong>
-      </div>
-      <div class="banner-status">
-        <span class="timer"></span>
-        <span class="pips">${'<i></i>'.repeat(RULES.maxCrashes)}</span>
-      </div>
-      <div class="banner-distance">
-        <span class="label">Checkpoint</span>
-        <span class="distance"><b></b><small>m</small></span>
-      </div>
+    <div class="banner-leg">
+      <span class="label">Escape route</span>
+      <strong class="leg-name"></strong>
     </div>
     <div class="route">
       <div class="route-line"><div class="route-fill"></div></div>
       <div class="route-marker"><i></i></div>
-      <ol>${LEGS.map(waypoint).join('')}</ol>
+      <ol>${LEGS.map(waypoint(waypointStops())).join('')}</ol>
+    </div>
+    <div class="banner-distance">
+      <span class="distance"><b></b><small>m</small></span>
+      <span class="timer"></span>
     </div>
     <span class="bonus" aria-live="polite"></span>
   </header>`;
 
 export function createBanner(events) {
-  const element = createElement(MARKUP);
+  const element = createElement(markup());
   const find = (selector) => element.querySelector(selector);
   const stops = [...element.querySelectorAll('li')];
-  const pips = [...element.querySelectorAll('.pips i')];
   const timer = find('.timer');
   const bonus = find('.bonus');
+  const distance = find('.distance b');
   const fill = find('.route-fill');
   const marker = find('.route-marker');
 
   const setName = textBinding(find('.leg-name'));
-  const setDistance = onChange((metres) => (find('.distance b').textContent = formatDistance(metres)));
+  const setDistance = onChange((metres) => (distance.textContent = formatDistance(metres)));
   const setTimer = textBinding(timer);
   const setUrgent = onChange((urgent) => timer.classList.toggle('urgent', urgent));
-  const setCrashes = onChange((crashes) => pips.forEach((pip, i) => pip.classList.toggle('spent', i < crashes)));
   const setPassed = onChange((count) => {
     stops.forEach((stop, i) => {
       stop.classList.toggle('passed', i < count);
@@ -63,7 +55,7 @@ export function createBanner(events) {
   });
 
   events.on('checkpoint', ({ bonus: seconds }) => {
-    bonus.textContent = `+${Math.round(seconds)} s`;
+    bonus.textContent = `Checkpoint +${Math.round(seconds)} s`;
     bonus.classList.remove('show');
     void bonus.offsetWidth;
     bonus.classList.add('show');
@@ -81,7 +73,6 @@ export function createBanner(events) {
       setProgress(Math.round(routeProgress(player.s) * 1000));
       setTimer(formatCountdown(run.timer));
       setUrgent(run.timer < URGENT_SECONDS);
-      setCrashes(run.crashes);
     },
   };
 }
