@@ -39,6 +39,7 @@ vec3 wrapped(vec3 drift, float lift) {
 const RAIN_VERTEX = `
 ${WRAP}
 uniform vec3 uCameraVelocity;
+varying float vClear;
 void main() {
   vCorner = corner;
   vSeed = position.x;
@@ -47,14 +48,16 @@ void main() {
   vec3 streak = (fall - uCameraVelocity) * 0.022;
   vec3 side = normalize(cross(streak, head - cameraPosition));
   vec3 world = head + streak * (corner.y * 0.5) + side * corner.x * 0.011;
+  vClear = smoothstep(1.5, 6.0, distance(world, cameraPosition));
   gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
 }`;
 
 const RAIN_FRAGMENT = `
 uniform float uAmount;
 varying vec2 vCorner;
+varying float vClear;
 void main() {
-  float alpha = (1.0 - abs(vCorner.x)) * (1.0 - vCorner.y * vCorner.y) * 0.32 * uAmount;
+  float alpha = (1.0 - abs(vCorner.x)) * (1.0 - vCorner.y * vCorner.y) * 0.32 * uAmount * vClear;
   gl_FragColor = vec4(vec3(0.55, 0.66, 0.8), alpha);
 }`;
 
@@ -82,6 +85,7 @@ void main() {
 
 const SHEET_VERTEX = `
 ${WRAP}
+varying float vHeight;
 void main() {
   vCorner = corner;
   vSeed = position.x;
@@ -90,6 +94,7 @@ void main() {
   centre.y = 1.0 + position.y * 5.0;
   vec4 view = viewMatrix * vec4(centre, 1.0);
   view.xy += corner * vec2(15.0, 3.8);
+  vHeight = centre.y + corner.y * 3.8;
   gl_Position = projectionMatrix * view;
 }`;
 
@@ -100,10 +105,11 @@ uniform vec3 uTint;
 uniform sampler2D uNoise;
 varying vec2 vCorner;
 varying float vSeed;
+varying float vHeight;
 void main() {
   float wisps = texture2D(uNoise, vCorner * vec2(0.35, 0.8) + vec2(vSeed * 7.0 - uTime * 0.12, vSeed)).r;
   float shape = max(0.0, 1.0 - dot(vCorner, vCorner));
-  gl_FragColor = vec4(uTint, shape * smoothstep(0.35, 0.8, wisps) * uAmount * 0.4);
+  gl_FragColor = vec4(uTint, shape * smoothstep(0.0, 2.0, vHeight) * smoothstep(0.35, 0.8, wisps) * uAmount * 0.4);
 }`;
 
 export function createWeather({ scene, camera, track, quality }, shared) {
