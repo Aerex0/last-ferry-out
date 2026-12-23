@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { ROAD } from '../config.js';
-import { createRandom, smoothstep } from '../core/math.js';
-import { createNoiseTexture } from './noiseTexture.js';
+import { smoothstep } from '../core/math.js';
 import { createWavePuffs } from './wavePuffs.js';
+import { createWaveRubble } from './waveRubble.js';
 import {
   crackFragment,
   crackVertex,
@@ -15,7 +15,6 @@ import {
 const SHEET_WIDTH = 120;
 const SHEET_HEIGHT = 75;
 const SHEET_SETBACK = 8;
-const CHUNKS = 60;
 const CRACK_SEGMENTS = 24;
 const CRACK_LENGTH = 46;
 const CRACK_WIDTH = 2.6;
@@ -49,17 +48,6 @@ const createSheet = (uniforms) => {
   return mesh;
 };
 
-const createChunks = () => {
-  const mesh = new THREE.InstancedMesh(
-    new THREE.IcosahedronGeometry(0.6, 0),
-    new THREE.MeshStandardMaterial({ color: 0x5c5044, roughness: 0.95, flatShading: true }),
-    CHUNKS,
-  );
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.frustumCulled = false;
-  return mesh;
-};
-
 const createCracks = (uniforms) => {
   const vertices = (CRACK_SEGMENTS + 1) * 2 * 2;
   const geometry = new THREE.BufferGeometry();
@@ -84,6 +72,10 @@ const createCracks = (uniforms) => {
     geometry,
     shader(uniforms, crackVertex, crackFragment, {
       side: THREE.DoubleSide,
+      // The cracks add their glow to the scene's alpha, which marks light sources.
+      blending: THREE.CustomBlending,
+      blendSrcAlpha: THREE.OneFactor,
+      blendDstAlpha: THREE.OneFactor,
       polygonOffset: true,
       polygonOffsetFactor: -4,
     }),
@@ -95,9 +87,9 @@ const createCracks = (uniforms) => {
 
 /** The dust and debris front chasing the player, drawn at run.wave.s. */
 export function createCollapseWave(ctx) {
-  const { scene, track, camera } = ctx;
+  const { scene, track, camera, particles } = ctx;
   const uniforms = {
-    noise: { value: createNoiseTexture() },
+    noise: { value: particles.noise },
     time: { value: 0 },
     dustDark: { value: new THREE.Color() },
     dustLight: { value: new THREE.Color() },
@@ -109,7 +101,7 @@ export function createCollapseWave(ctx) {
 
   const sheet = createSheet(uniforms);
   const puffs = createWavePuffs(ctx, uniforms);
-  const chunks = createChunks();
+  const rubble = createWaveRubble(ctx);
   const cracks = createCracks(crackUniforms);
   const veil = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
@@ -117,23 +109,10 @@ export function createCollapseWave(ctx) {
   );
   veil.frustumCulled = false;
   veil.renderOrder = 20;
-  scene.add(sheet, puffs.mesh, chunks, cracks, veil);
+  scene.add(sheet, puffs.mesh, cracks, veil);
 
-  const random = createRandom(77);
-  const rubble = Array.from({ length: CHUNKS }, () => ({
-    x: (random() - 0.5) * 34,
-    ahead: random() * 9 - 1,
-    size: 0.4 + random() ** 3 * 2.6,
-    hop: 1 + random() * 6,
-    rate: 1.5 + random() * 2.5,
-    phase: random() * Math.PI,
-    axis: new THREE.Vector3(random() - 0.5, random() - 0.5, random() - 0.5).normalize(),
-  }));
   const position = new THREE.Vector3();
-  const size = new THREE.Vector3();
   const forward = new THREE.Vector3();
-  const rotation = new THREE.Quaternion();
-  const matrix = new THREE.Matrix4();
   let time = 0;
 
   const tint = (atmosphere) => {
@@ -148,23 +127,6 @@ export function createCollapseWave(ctx) {
     track.toWorld(waveS, 0, 6, position).sub(camera.position);
     camera.getWorldDirection(forward);
     return position.length() < 25 || forward.dot(position.normalize()) > -0.15;
-  };
-
-  const tumble = (waveS, enclosed) => {
-    const narrow = 1 - 0.6 * enclosed;
-    rubble.forEach((piece, i) => {
-      const bounce = Math.abs(Math.sin(time * piece.rate + piece.phase));
-      track.toWorld(
-        waveS + piece.ahead + bounce * 2,
-        piece.x * narrow,
-        piece.size * 0.3 + bounce * piece.hop * narrow,
-        position,
-      );
-      rotation.setFromAxisAngle(piece.axis, time * piece.rate * 1.7 + piece.phase);
-      size.set(1, 0.6, 0.85).multiplyScalar(piece.size * narrow);
-      chunks.setMatrixAt(i, matrix.compose(position, rotation, size));
-    });
-    chunks.instanceMatrix.needsUpdate = true;
   };
 
   const spreadCracks = (waveS) => {
@@ -191,12 +153,12 @@ export function createCollapseWave(ctx) {
       tint(atmosphere);
 
       const visible = inView(wave.s);
-      sheet.visible = chunks.visible = visible;
+      sheet.visible = visible;
       if (visible) {
         track.toWorld(wave.s - SHEET_SETBACK, 0, 0, sheet.position);
         sheet.rotation.y = track.yaw(wave.s);
-        tumble(wave.s, atmosphere.enclosed);
       }
+      rubble.update(player, run, time, atmosphere, visible);
       puffs.update(player, wave, time, atmosphere.enclosed, visible);
 
       crackUniforms.strength.value = smoothstep(0.35, 0.8, wave.proximity);
