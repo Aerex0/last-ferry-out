@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createGovernor, createQuality, pixelRatioFor } from '../src/core/quality.js';
+import { createEvents } from '../src/core/events.js';
+
+const run = (governor, frameTime, seconds) => {
+  let rung;
+  for (let t = 0; t < seconds; t += frameTime) rung = governor.update(frameTime);
+  return rung;
+};
+
+test('holds the start rung during warm up', () => {
+  assert.equal(run(createGovernor(5, 3), 0.033, 3.5), 3);
+});
+
+test('steps down one rung after about two slow seconds', () => {
+  const governor = createGovernor(5, 3);
+  run(governor, 1 / 60, 5);
+  assert.equal(run(governor, 0.025, 1.5), 3);
+  assert.equal(run(governor, 0.025, 1.5), 2);
+});
+
+test('ignores hidden tab gaps', () => {
+  const governor = createGovernor(5, 3);
+  run(governor, 1 / 60, 5);
+  for (let i = 0; i < 100; i++) governor.update(2);
+  assert.equal(governor.update(1 / 60), 3);
+});
+
+test('climbs only after a long calm spell', () => {
+  const governor = createGovernor(5, 3);
+  assert.equal(run(governor, 1 / 60, 12), 3);
+  assert.equal(run(governor, 1 / 60, 5), 4);
+});
+
+test('never oscillates when a higher rung is too expensive', () => {
+  const governor = createGovernor(5, 3);
+  let rung = 3;
+  let changes = 0;
+  for (let t = 0; t < 600;) {
+    const frameTime = rung >= 4 ? 0.025 : 1 / 60;
+    const next = governor.update(frameTime);
+    if (next !== rung) changes++;
+    rung = next;
+    t += frameTime;
+  }
+  assert.equal(rung, 3);
+  assert.equal(changes, 4);
+});
+
+test('pixel ratio is capped by the pixel budget and the device ratio', () => {
+  assert.equal(pixelRatioFor(1280 * 720, 2560, 1440, 1), 0.5);
+  assert.equal(pixelRatioFor(1920 * 1080, 800, 450, 1), 1);
+});
+
+test('emits quality with updated settings when the rung changes', () => {
+  const events = createEvents();
+  const quality = createQuality({ renderer: { shadowMap: {} }, events });
+  const seen = [];
+  events.on('quality', ({ settings }) => seen.push(settings));
+  for (let i = 0; i < 400; i++) quality.update(0.03);
+  assert.equal(seen[0], quality.settings);
+  assert.notEqual(quality.level, 'high');
+});
