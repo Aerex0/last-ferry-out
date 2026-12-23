@@ -5,13 +5,14 @@ import { createElement } from './dom.js';
 const SIZE = 200;
 const CENTRE = SIZE / 2;
 const RADIUS = 88;
-const CAR_Y = 132;
 const METRES_AHEAD = 300;
-const METRES_BEHIND = 50;
+const METRES_BEHIND = 130;
 const STEP = 12;
 const SCALE = 0.42;
 const LATERAL_SCALE = 1.7;
 const REDRAW_INTERVAL = 1 / 31;
+const WAVE_NEAREST = 16;
+const WAVE_SHOWN_GAP = RULES.wavePanicGap * 1.3;
 const TAU = Math.PI * 2;
 
 export function createMinimap(track) {
@@ -38,7 +39,7 @@ export function createMinimap(track) {
     const dx = world.x - origin.x;
     const dz = world.z - origin.z;
     point.x = CENTRE + (dx * cos - dz * sin) * SCALE;
-    point.y = CAR_Y - (-dx * sin - dz * cos) * SCALE;
+    point.y = CENTRE - (-dx * sin - dz * cos) * SCALE;
     return point;
   };
 
@@ -82,86 +83,81 @@ export function createMinimap(track) {
     }
   };
 
-  const drawWave = (wave) => {
-    const distance = 12 + clamp(wave.gap / RULES.startWaveGap, 0, 1) * (SIZE - CAR_Y - 16);
+  const drawWave = (gap) => {
+    if (gap > WAVE_SHOWN_GAP) return;
+    const reach = clamp(gap / WAVE_SHOWN_GAP, 0, 1);
+    const distance = WAVE_NEAREST + reach * (RADIUS - WAVE_NEAREST - 8);
     context.beginPath();
-    context.arc(CENTRE, CAR_Y, distance, Math.PI * 0.08, Math.PI * 0.92);
-    context.arc(CENTRE, CAR_Y, SIZE, Math.PI * 0.92, Math.PI * 0.08, true);
-    context.fillStyle = 'rgba(255, 74, 30, 0.55)';
+    context.arc(CENTRE, CENTRE, distance, Math.PI * 0.12, Math.PI * 0.88);
+    context.arc(CENTRE, CENTRE, SIZE, Math.PI * 0.88, Math.PI * 0.12, true);
+    context.fillStyle = 'rgba(255, 74, 30, 0.6)';
     context.fill();
     context.beginPath();
-    context.arc(CENTRE, CAR_Y, distance, Math.PI * 0.08, Math.PI * 0.92);
-    context.lineWidth = 3.5;
+    context.arc(CENTRE, CENTRE, distance, Math.PI * 0.12, Math.PI * 0.88);
+    context.lineWidth = 5;
     context.strokeStyle = '#ff7a2a';
     context.stroke();
   };
 
-  const drawCar = (yaw) => {
+  const drawNeedle = (yaw) => {
     context.save();
-    context.translate(CENTRE, CAR_Y);
+    context.translate(CENTRE, CENTRE);
     context.rotate(-yaw);
     context.beginPath();
-    context.moveTo(0, -12);
-    context.lineTo(8, 9);
+    context.moveTo(0, -24);
+    context.lineTo(11, 12);
     context.lineTo(0, 5);
-    context.lineTo(-8, 9);
+    context.lineTo(-11, 12);
     context.closePath();
     context.fillStyle = '#ffcf1f';
     context.fill();
     context.restore();
+    context.beginPath();
+    context.arc(CENTRE, CENTRE, 4, 0, TAU);
+    context.fillStyle = '#10151b';
+    context.fill();
   };
 
-  const drawCompass = (yaw) => {
+  const drawRim = () => {
     context.beginPath();
     context.arc(CENTRE, CENTRE, RADIUS, 0, TAU);
-    context.lineWidth = 2;
+    context.lineWidth = 3;
     context.strokeStyle = 'rgba(255, 255, 255, 0.75)';
     context.stroke();
     context.beginPath();
     for (let i = 0; i < 24; i++) {
       const angle = (i / 24) * TAU;
-      const inner = RADIUS + (i % 6 === 0 ? 4 : 2);
+      const inner = RADIUS + (i % 6 === 0 ? 3 : 6);
       context.moveTo(CENTRE + Math.cos(angle) * inner, CENTRE + Math.sin(angle) * inner);
-      context.lineTo(CENTRE + Math.cos(angle) * (RADIUS + 7), CENTRE + Math.sin(angle) * (RADIUS + 7));
+      context.lineTo(CENTRE + Math.cos(angle) * (RADIUS + 10), CENTRE + Math.sin(angle) * (RADIUS + 10));
     }
-    context.lineWidth = 1.5;
+    context.lineWidth = 2;
     context.stroke();
-    context.save();
-    context.translate(CENTRE, CENTRE);
-    context.rotate(-yaw);
-    context.beginPath();
-    context.moveTo(0, -RADIUS + 14);
-    context.lineTo(7, -RADIUS - 8);
-    context.lineTo(-7, -RADIUS - 8);
-    context.closePath();
-    context.fillStyle = '#ffcf1f';
-    context.fill();
-    context.restore();
   };
 
   return {
     element,
-    update(dt, player, run, blips) {
+    update(dt, view, run, blips) {
       sinceDraw += dt;
       if (sinceDraw < REDRAW_INTERVAL) return;
       sinceDraw = 0;
       resize();
-      const routeYaw = track.yaw(player.s);
+      const routeYaw = track.yaw(view.s);
       cos = Math.cos(routeYaw);
       sin = Math.sin(routeYaw);
-      track.toWorld(player.s, 0, 0, origin);
+      track.toWorld(view.s, 0, 0, origin);
 
       drawBackdrop();
       context.save();
       context.beginPath();
       context.arc(CENTRE, CENTRE, RADIUS, 0, TAU);
       context.clip();
-      drawRoute(player.s);
-      drawBlips(player.s, blips);
-      drawWave(run.wave);
+      drawRoute(view.s);
+      drawBlips(view.s, blips);
+      drawWave(run.wave.gap);
       context.restore();
-      drawCar(player.yaw);
-      drawCompass(player.yaw);
+      drawNeedle(view.yaw);
+      drawRim();
     },
   };
 }
