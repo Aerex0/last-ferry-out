@@ -47,6 +47,13 @@ export function createPartPool(scene) {
   const list = Object.values(meshes);
 
   return {
+    /** Bounding box of one unscaled part. */
+    bounds(key) {
+      const { geometry: shape } = meshes[key];
+      if (!shape.boundingBox) shape.computeBoundingBox();
+      return shape.boundingBox;
+    },
+
     begin() {
       for (const mesh of list) mesh.count = 0;
     },
