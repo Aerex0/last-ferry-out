@@ -1,6 +1,6 @@
 # Architecture
 
-Third-person arcade chase racer. Plain ES modules, no build step; `three` (0.188.0) comes from the
+Third-person arcade chase racer. Plain ES modules, no build step; `three` (0.180.0) comes from the
 jsDelivr import map in `index.html` (`three`, `three/addons/`). `npm start` serves, `npm test` runs `node --test`.
 
 ## Rules of the codebase
