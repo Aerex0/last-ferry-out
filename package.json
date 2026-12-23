@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "npx --yes http-server . -p 8080 -c-1",
+    "play": "sh scripts/play.sh",
     "test": "node --test"
   },
   "devDependencies": {
