@@ -1,77 +1,34 @@
 import * as THREE from 'three';
 import { createRandom } from '../../core/math.js';
 import { box, merge, paint } from '../geometry.js';
+import { fracturedStone, heap, loft, pipe } from '../organic.js';
 
 export function streetLamp() {
-  const metal = '#343a40';
+  const metal = '#3c434a';
   return merge([
-    box(0.22, 8, 0.22, 0, 4, 0, metal),
-    box(0.5, 0.7, 0.5, 0, 0.35, 0, metal),
-    box(1.5, 0.14, 0.14, -0.7, 7.95, 0, metal),
-    box(0.75, 0.16, 0.36, -1.3, 7.85, 0, '#ffd9a0', 1),
+    pipe([[0, 0, 0], [0, 4, 0], [0, 6.9, 0], [-0.35, 7.75, 0], [-1.1, 8, 0], [-1.7, 7.98, 0]], 0.1, metal, { steps: 14 }),
+    paint(new THREE.CylinderGeometry(0.17, 0.27, 1.1, 10).translate(0, 0.55, 0), metal),
+    paint(new THREE.CylinderGeometry(0.3, 0.34, 0.14, 10).translate(0, 0.07, 0), '#2c3136'),
+    paint(new THREE.SphereGeometry(0.34, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.35, 0.55, 0.8).translate(-1.6, 7.92, 0), metal),
+    paint(new THREE.SphereGeometry(0.27, 8, 4).scale(1.3, 0.35, 0.75).translate(-1.6, 7.9, 0), '#ffd9a0', 1),
   ]);
 }
 
 export function trafficLight() {
-  const metal = '#2a2e31';
+  const metal = '#2f3438';
+  const lamp = (x, y, hex, glow) => paint(new THREE.SphereGeometry(0.13, 8, 6).scale(1, 1, 0.5).translate(x, y, 0.17), hex, glow);
+  const hood = (x, y) => paint(new THREE.CylinderGeometry(0.17, 0.17, 0.26, 8, 1, true, -1.7, 3.4).rotateX(Math.PI / 2).translate(x, y, 0.26), '#0d0f11');
   const lamps = (x) => [
-    box(0.42, 1.25, 0.35, x, 5.9, 0, '#14161a'),
-    box(0.24, 0.24, 0.06, x, 6.3, 0.19, '#ff2410', 1),
-    box(0.24, 0.24, 0.06, x, 5.9, 0.19, '#3a2a08'),
-    box(0.24, 0.24, 0.06, x, 5.5, 0.19, '#0a3018'),
+    paint(new THREE.CapsuleGeometry(0.2, 0.9, 3, 8).scale(1, 1, 0.8).translate(x, 7.5, 0), '#15181b'),
+    lamp(x, 7.9, '#ff2410', 1), lamp(x, 7.5, '#3a2a08', 0), lamp(x, 7.1, '#0a3018', 0),
+    hood(x, 7.9), hood(x, 7.5), hood(x, 7.1),
   ];
-  return merge([box(0.25, 6.8, 0.25, 0, 3.4, 0, metal), box(2.4, 0.14, 0.14, -1.2, 6.6, 0, metal), ...lamps(-1.9), ...lamps(0)]);
-}
-
-export function parkedCar() {
-  const wheel = (x, z) => box(0.35, 0.62, 0.62, x, 0.31, z, '#08090a');
   return merge([
-    box(1.9, 0.62, 4.3, 0, 0.66, 0, '#ffffff'),
-    box(1.72, 0.55, 2.1, 0, 1.22, 0.25, '#20262c'),
-    box(1.6, 0.08, 1.6, 0, 1.53, 0.3, '#ffffff'),
-    box(1.5, 0.12, 0.05, 0, 0.75, 2.16, '#5a0c08'),
-    wheel(-0.86, -1.35),
-    wheel(0.86, -1.35),
-    wheel(-0.86, 1.35),
-    wheel(0.86, 1.35),
+    pipe([[0, 0, 0], [0, 4.4, 0], [0, 7.8, 0], [-0.4, 8.35, 0], [-1.4, 8.45, 0], [-2.5, 8.4, 0]], 0.09, metal),
+    paint(new THREE.CylinderGeometry(0.16, 0.24, 0.9, 9).translate(0, 0.45, 0), metal),
+    ...lamps(-1.9),
+    ...lamps(0.05),
   ]);
-}
-
-/** Jagged broken walls on a unit footprint, standing on y = 0 with height up to 1. */
-export function tornCrown(seed) {
-  const random = createRandom(seed);
-  const positions = [];
-  const pieces = 7;
-  const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
-  let previous = random();
-  for (let side = 0; side < 4; side++) {
-    const [ax, az] = corners[side];
-    const [bx, bz] = corners[(side + 1) % 4];
-    for (let i = 0; i < pieces; i++) {
-      const next = random() < 0.25 ? random() : random() * 0.45;
-      const x0 = ax + ((bx - ax) * i) / pieces;
-      const z0 = az + ((bz - az) * i) / pieces;
-      const x1 = ax + ((bx - ax) * (i + 1)) / pieces;
-      const z1 = az + ((bz - az) * (i + 1)) / pieces;
-      positions.push(x0, 0, z0, x1, 0, z1, x0, previous, z0, x1, 0, z1, x1, next, z1, x0, previous, z0);
-      previous = next;
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.computeVertexNormals();
-  return paint(geometry, '#4a4845');
-}
-
-export function rebar() {
-  const random = createRandom(5);
-  const parts = [];
-  for (let i = 0; i < 9; i++) {
-    const rod = new THREE.BoxGeometry(0.09, 1 + random() * 2.6, 0.09).translate(0, 1, 0);
-    rod.rotateZ((random() - 0.5) * 1.5).rotateX((random() - 0.5) * 1.5);
-    parts.push(paint(rod.translate((random() - 0.5) * 7, 0, (random() - 0.5) * 7), '#4a2c1e'));
-  }
-  return merge(parts);
 }
 
 /** A cable sagging from x = -0.5 to 0.5; scale x to the span. */
@@ -93,132 +50,225 @@ export function cable() {
   return merge(parts);
 }
 
-/** Broken pedestrian bridge spanning the road, clear of the car and camera. */
+/** Torn pedestrian bridge: arched deck with truss rails, snapped on the right and hanging by its bars. */
 export function skywalk() {
-  const concrete = '#565a5e';
-  const parts = [
-    box(2, 10, 3, -13, 5, 0, concrete),
-    box(2, 10, 3, 13, 5, 0, concrete),
-    box(17, 0.6, 3.4, -5.5, 10.3, 0, concrete),
-    box(6, 0.6, 3.4, 10, 10.3, 0, concrete),
-    box(16, 0.12, 0.12, -6, 11.7, 1.6, '#2b2f33'),
-    box(16, 0.12, 0.12, -6, 11.7, -1.6, '#2b2f33'),
-    box(0.9, 0.18, 0.1, -9, 10, 1.75, '#8fe8ff', 0.7),
-  ];
-  for (let x = -13; x < 3; x += 1.6) parts.push(box(0.1, 1.4, 0.1, x, 11, 1.6, '#2b2f33'));
-  const hanging = new THREE.BoxGeometry(5, 0.35, 3).rotateZ(-0.75).translate(4.6, 8.7, 0);
-  parts.push(paint(hanging, concrete));
-  return merge(parts);
-}
-
-export function crane() {
-  const yellow = '#8a6a20';
-  return merge([
-    box(1.4, 48, 1.4, 0, 24, 0, yellow),
-    box(30, 1, 1, -9, 48, 0, yellow),
-    box(5, 3, 3, 7, 47, 0, '#3a3c40'),
-    box(0.12, 16, 0.12, -22, 40, 0, '#111214'),
-    box(0.5, 0.5, 0.5, 0, 49, 0, '#ff2010', 1),
-  ]);
-}
-
-export function container() {
-  const parts = [box(2.6, 2.6, 6.1, 0, 1.3, 0, '#ffffff')];
-  for (let z = -2.6; z <= 2.6; z += 0.65) parts.push(box(2.68, 2.4, 0.16, 0, 1.3, z, '#b8b8b8'));
-  return merge(parts);
-}
-
-export function portal() {
-  const concrete = '#6b6d6a';
-  const parts = [
-    box(20, 16, 2.4, -19.3, 8, 0, concrete),
-    box(20, 16, 2.4, 19.3, 8, 0, concrete),
-    box(18.8, 7, 2.4, 0, 11, 0, concrete),
-    box(20, 0.5, 2.8, 0, 7.55, 0, '#c8a21c'),
-    box(8, 1.4, 0.2, 0, 9.4, 1.3, '#0d3a2a'),
-    box(6.4, 0.2, 0.1, 0, 9.6, 1.45, '#bfe8d8', 0.35),
-    box(4.6, 0.2, 0.1, -0.9, 9.1, 1.45, '#bfe8d8', 0.35),
-  ];
-  for (let x = -8; x <= 8; x += 4) parts.push(box(0.7, 0.35, 0.2, x, 8.3, 1.3, '#ffb030', 1));
-  return merge(parts);
-}
-
-/** Glazed shop window, awning and piers; x points out of the building toward +1, z spans the frontage. */
-export function shopFront() {
-  const random = createRandom(31);
-  const parts = [
-    box(1.5, 0.22, 1.04, -0.4, 3.3, 0, '#202226'),
-    box(0.5, 0.4, 1.04, 0, 0.2, 0, '#2a2826'),
-    box(0.3, 0.7, 1.02, 0, 3, 0, '#15161a'),
-  ];
-  for (let z = -0.4; z <= 0.41; z += 0.2) {
-    const power = random() < 0.2 ? 0.01 : 0.05 + random() * 0.14;
-    parts.push(box(0.2, 1.7, 0.19, 0.1, 1.75, z, '#ffffff', power));
-    parts.push(box(0.1, 0.35, 0.19, -0.02, 2.55, z, '#ffffff', power * 2.2));
-    parts.push(box(0.12, 0.4 + random() * 0.7, 0.05 + random() * 0.09, -0.03, 0.8, z + random() * 0.06, '#101014'));
-    parts.push(box(0.35, 2.8, 0.018, -0.05, 1.6, z + 0.1, '#15161a'));
-  }
-  return merge(parts);
-}
-
-/** Low ruined house: broken walls with window holes on a 12 by 10 m footprint. */
-export function ruin(seed) {
-  const random = createRandom(seed);
-  const shades = ['#9c7450', '#8a6444', '#ad845c', '#765540'];
-  const parts = [box(11, 0.3, 9, 0, 3.4, 0, '#5a4230')];
-  const wall = (offsetX, offsetZ, length, turned) => {
-    const hex = shades[Math.floor(random() * shades.length)];
-    const place = (width, height, along, y) => {
-      const x = turned ? offsetX : offsetX + along;
-      const z = turned ? offsetZ + along : offsetZ;
-      parts.push(box(turned ? 0.5 : width, height, turned ? width : 0.5, x, y, z, hex));
-    };
-    const floors = 1 + Math.floor(random() * 3);
-    place(length, 1.1, 0, 0.55);
-    let standing = floors;
-    for (let along = -length / 2; along <= length / 2; along += 2) {
-      if (random() < 0.45) standing = Math.max(0, Math.min(floors, standing + (random() < 0.6 ? -1 : 1)));
-      for (let floor = 0; floor < standing; floor++) {
-        place(1.15, 1.6, along, 1.9 + floor * 2.8);
-        place(2.05, 1.25, along, 3.3 + floor * 2.8);
-      }
-      place(0.4 + random(), 0.2 + random() * 1.4, along, 1.1 + standing * 2.8);
-    }
+  const random = createRandom(19);
+  const concrete = '#7b7d7b';
+  const steel = '#4a4038';
+  const deckY = (x) => 10.8 + 1.5 * (1 - (x / 14) ** 2);
+  const deck = (from, to, droop) => {
+    const rings = Array.from({ length: 11 }, (_, i) => {
+      const x = from + ((to - from) * i) / 10;
+      const ragged = i === 10 ? 0.7 : 0;
+      const y = deckY(x) - droop * (i / 10) ** 2;
+      return [[x + random() * ragged, y - 0.32, 1.7], [x - random() * ragged, y - 0.32, -1.7], [x + random() * ragged, y + 0.06, -1.75], [x + random() * ragged, y + 0.06, 1.75]];
+    });
+    return loft(rings, () => concrete);
   };
-  wall(0, 5, 12, false);
-  wall(0, -5, 12, false);
-  wall(-6, 0, 10, true);
-  wall(6, 0, 10, true);
-  for (let i = 0; i < 6; i++) {
-    const beam = new THREE.BoxGeometry(0.2, 3 + random() * 4, 0.2).rotateZ(random() * 2 - 1).rotateX(random() - 0.5);
-    parts.push(paint(beam.translate(random() * 10 - 5, 3 + random() * 2, random() * 8 - 4), '#3a2a1e'));
+  const rail = (from, to, droop, z) => {
+    const parts = [];
+    const steps = Math.round(Math.abs(to - from) / 1.5);
+    const at = (i, lift) => {
+      const x = from + ((to - from) * i) / steps;
+      return [x, deckY(x) - droop * (i / steps) ** 2 + lift, z];
+    };
+    parts.push(pipe(Array.from({ length: steps + 1 }, (_, i) => at(i, 1.35)), 0.06, steel, { sides: 5, steps: steps * 2 }));
+    for (let i = 0; i < steps; i++) {
+      parts.push(pipe([at(i, 0), at(i + 1, 1.35)], 0.035, steel, { sides: 4, steps: 1 }), pipe([at(i, 0), at(i, 1.35)], 0.035, steel, { sides: 4, steps: 1 }));
+    }
+    return parts;
+  };
+  const pier = (x) => paint(new THREE.CylinderGeometry(0.75, 1.05, deckY(x) - 0.2, 12).scale(1, 1, 1.5).translate(x, deckY(x) / 2 - 0.1, 0), concrete);
+  const parts = [pier(-12.6), pier(12.6), deck(-14, 2.5, 0.7), deck(14, 7, 2)];
+  for (const z of [-1.65, 1.65]) parts.push(...rail(-14, 2.5, 0.7, z), ...rail(14, 7, 2, z));
+  for (let i = 0; i < 12; i++) {
+    const inward = i < 7 ? 1 : -1;
+    const x = i < 7 ? 2.3 : 7.2;
+    const z = random() * 3 - 1.5;
+    const y = deckY(x) - (i < 7 ? 0.9 : 2.2);
+    parts.push(pipe([[x, y, z], [x + 0.7 * inward, y - 0.4, z], [x + (random() - 0.2) * 1.4 * inward, y - 1.2 - random() * 0.6, z + random() - 0.5]], 0.03, '#5a2f1c', { sides: 4, steps: 4 }));
   }
+  parts.push(paint(fracturedStone(random, [3.2, 0.6, 3], 18).rotateZ(-1.0).translate(3.9, 10.1, 0), concrete));
   return merge(parts);
+}
+
+/** Tunnel mouth: voussoir arch and buttresses in a battered wall, broken along the top, under a rocky slope. */
+export function portal() {
+  const random = createRandom(43);
+  const wall = new THREE.Shape([[-31, 0], [31, 0], [28.6, 6], [27, 9], [21, 11.4], [19.4, 13.6], [15, 14.5], [12.2, 13.1], [8, 15.2], [5.4, 14.1], [3, 13.2], [0.4, 14.8], [-4, 15.6], [-9, 14.2], [-13, 15], [-18, 13.4], [-25, 10.5], [-28, 7]].map(([x, y]) => new THREE.Vector2(x, y)));
+  const mouth = new THREE.Path();
+  mouth.moveTo(9.25, 0).lineTo(9.25, 4.3);
+  mouth.absellipse(0, 4.3, 9.25, 3.3, 0, Math.PI, false).lineTo(-9.25, 0);
+  wall.holes.push(mouth);
+  const parts = [paint(new THREE.ExtrudeGeometry(wall, { depth: 2, bevelEnabled: false, curveSegments: 18 }).translate(0, 0, -1.4), '#77756c')];
+  for (let i = 0; i <= 16; i++) {
+    const angle = (i / 16) * Math.PI;
+    const stone = fracturedStone(random, [2.1, 2.3, 1.5], 22).rotateZ(angle).translate(Math.cos(angle) * 10.2, 4.3 + Math.sin(angle) * 4.2, 0.9);
+    parts.push(paint(stone, i % 2 ? '#938f84' : '#77736a'));
+  }
+  for (let course = 0; course < 9; course++) {
+    const y = 0.7 + course * 1.42;
+    for (let x = -28; x < 28; x += 2.6 + random() * 1.6) {
+      if (Math.abs(x) < 12.4 && y < 9.6) continue;
+      if (y > 13.4 - Math.abs(x) * 0.24 || random() < 0.13) continue;
+      const depth = 0.55 + random() * 0.5;
+      parts.push(paint(fracturedStone(random, [3.5, 1.65, depth * 2], 16).translate(x, y, 0.6), ['#87847a', '#7a776d', '#908b7f', '#6c6a62'][Math.floor(random() * 4)]));
+    }
+  }
+  for (const x of [-22, -13.6, 13.6, 22]) {
+    const height = 12.6 - Math.abs(x) * 0.22;
+    parts.push(paint(new THREE.CylinderGeometry(0.75, 1.5, height, 6).scale(1, 1, 1.25).translate(x, height / 2, 1.1), '#827f75'));
+  }
+  for (let i = 0; i < 40; i++) {
+    const x = (random() - 0.5) * 64;
+    const size = 2.4 + random() * 5.4;
+    parts.push(paint(fracturedStone(random, [size, size * 0.8, size], 13).translate(x, Math.max(2, 15 - Math.abs(x) * 0.3 + random() * 3), -3 - random() * 7), i % 3 ? '#66645a' : '#545a48'));
+  }
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 22; i++) {
+      const size = 0.4 + random() ** 2 * 1.8;
+      parts.push(paint(fracturedStone(random, [size, size * 0.7, size], 10).translate(side * (11.6 + random() * 10), size * 0.3, 1.8 + random() * 3.4), '#7d7a70'));
+    }
+  }
+  parts.push(paint(new THREE.CapsuleGeometry(0.6, 7, 4, 10).rotateZ(Math.PI / 2).scale(1, 1, 0.3).translate(0, 9.9, 2.1), '#0d3a2a'));
+  parts.push(box(6.2, 0.2, 0.1, 0, 10.05, 2.32, '#bfe8d8', 0.35), box(4.4, 0.18, 0.1, -0.8, 9.6, 2.32, '#bfe8d8', 0.35));
+  for (let x = -7; x <= 7; x += 3.5) parts.push(paint(new THREE.SphereGeometry(0.26, 8, 5).translate(x, 8.95 - Math.abs(x) * 0.12, 2), '#ffb030', 1));
+  return merge(parts);
+}
+
+const FROND_LENGTH = 4.2;
+
+/** A drooping rib with two rows of separate leaflets. */
+function frond(random, hex) {
+  const curve = (t) => [t * FROND_LENGTH * (1 - 0.12 * t), 1.25 * t - 2.7 * t * t];
+  const leaflets = 13;
+  const position = [];
+  const triangle = (...points) => position.push(...points.flat());
+  for (let i = 1; i <= leaflets; i++) {
+    const t = i / leaflets;
+    const [x, y] = curve(t);
+    const [x0, y0] = curve(t - 1 / leaflets);
+    triangle([x0, y0, -0.04], [x, y, 0], [x0, y0, 0.04]);
+    const reach = Math.sin(Math.min(1, t * 1.15 + 0.12) * Math.PI) * 0.85 + 0.22;
+    for (const side of [-1, 1]) {
+      if (random() < 0.08) continue;
+      const tip = [x + reach * 0.65, y - reach * (0.45 + random() * 0.35), side * reach];
+      triangle([x0, y0, 0], [x + 0.09, y, 0], tip);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.computeVertexNormals();
+  return paint(geometry, hex);
 }
 
 export function palm() {
   const random = createRandom(23);
   const parts = [];
-  const trunkHeight = 8.6;
-  const lean = (t) => t * t * 1.2;
-  for (let i = 0; i < 7; i++) {
-    const t = i / 7;
-    const segment = new THREE.CylinderGeometry(0.19 - t * 0.06, 0.25 - t * 0.07, trunkHeight / 7 + 0.05, 6, 1, true);
-    segment.rotateZ(-t * 0.28).translate(lean(t + 1 / 14), (t + 1 / 14) * trunkHeight, 0);
-    parts.push(paint(segment, i % 2 ? '#5b4128' : '#6d5033'));
+  const height = 8.8;
+  const rings = 17;
+  const lean = (t) => t * t * 1.5;
+  for (let i = 0; i < rings; i++) {
+    const t = i / rings;
+    const radius = 0.17 + 0.2 * (1 - t) ** 3;
+    const ring = new THREE.CylinderGeometry(radius + 0.035, radius, height / rings, 6, 1, true);
+    const shift = lean((i + 1) / rings) - lean(t);
+    ring.rotateZ(-Math.atan2(shift, height / rings)).translate(lean(t + 0.5 / rings), (t + 0.5 / rings) * height, 0);
+    parts.push(paint(ring, i % 2 ? '#66503a' : '#705840'));
   }
-  for (let leaf = 0; leaf < 11; leaf++) {
-    const frond = new THREE.PlaneGeometry(4.4, 1.1, 6, 2).translate(2.2, 0, 0).rotateX(-Math.PI / 2);
-    const position = frond.attributes.position;
-    for (let v = 0; v < position.count; v++) {
-      const t = position.getX(v) / 4.4;
-      const ragged = v % 2 ? 1 : 0.55;
-      position.setZ(v, position.getZ(v) * (1 - t * 0.9) * ragged);
-      position.setY(v, 1.7 * t - 3.1 * t * t - Math.abs(position.getZ(v)) * 0.5);
+  const crown = (count, tilt, scale, hexes) => {
+    for (let i = 0; i < count; i++) {
+      const leaf = frond(random, hexes[i % hexes.length]).scale(scale, scale, scale);
+      leaf.rotateZ(tilt + (random() - 0.5) * 0.25).rotateY((i / count) * Math.PI * 2 + random() * 0.4);
+      parts.push(leaf.translate(lean(1), height, 0));
     }
-    frond.rotateY((leaf / 11) * Math.PI * 2 + random() * 0.3);
-    frond.translate(lean(1), trunkHeight, 0);
-    parts.push(paint(frond, leaf % 3 ? '#2f4a1f' : '#5a5424'));
+  };
+  crown(9, 0.4, 0.95, ['#4c6a2c', '#3c5a26', '#5a7033']);
+  crown(10, -0.1, 1.05, ['#3a5624', '#47602a']);
+  crown(7, -0.75, 0.75, ['#7a6236', '#6a5a30']);
+  return merge(parts);
+}
+
+/**
+ * Collapsed masonry about 6 m wide: a low grit core buried under fragments of every size, snapped
+ * slabs and bent rebar. `fragments` sets the cost.
+ */
+export function debrisMound(seed, fragments) {
+  const random = createRandom(seed);
+  const parts = [heap(2.6, 0.95, 3.5, seed, '#57524a')];
+  const liftAt = (across, along) => 1.15 * Math.max(0, 1 - Math.hypot(across / 2.8, along / 3.8));
+  const tones = ['#7f796d', '#928b7e', '#69635a', '#7a4c3c', '#8a8378', '#5c5750'];
+  for (let i = 0; i < fragments; i++) {
+    const reach = Math.sqrt(random());
+    const angle = random() * Math.PI * 2;
+    const [across, along] = [Math.cos(angle) * reach * 3, Math.sin(angle) * reach * 4];
+    const slab = i < 7;
+    const size = slab ? 1 + random() * 0.8 : 0.16 + random() ** 2.6 * 0.95;
+    const stone = fracturedStone(random, slab ? [size * 1.9, 0.34, size * 1.3] : [size * (0.8 + random() * 0.6), size * 0.75, size], slab ? 13 : 8);
+    stone.rotateX((random() - 0.5) * (slab ? 1.3 : 3)).rotateZ((random() - 0.5) * (slab ? 1.3 : 3)).rotateY(random() * 6);
+    parts.push(paint(stone.translate(across, liftAt(across, along) + size * 0.14, along), tones[i % tones.length]));
+  }
+  for (let i = 0; i < Math.min(9, fragments / 5); i++) {
+    const [x, z] = [(random() - 0.5) * 3, (random() - 0.5) * 4];
+    parts.push(pipe([[x, 0.4, z], [x + random() * 0.6 - 0.3, 1.3, z + random() * 0.6 - 0.3], [x + random() * 2 - 1, 1.6 + random() * 0.8, z + random() * 2 - 1]], 0.026, '#5a3020', { sides: 4, steps: 5 }));
+  }
+  return merge(parts);
+}
+
+/** Bricks and grit low enough to drive over, scattered on a 14 x 20 m patch. */
+export function litter() {
+  const random = createRandom(101);
+  const parts = [];
+  for (let i = 0; i < 70; i++) {
+    const size = 0.05 + random() ** 4 * 0.3;
+    const piece = fracturedStone(random, [size * 1.6, size * 0.7, size], 7).rotateY(random() * 6);
+    parts.push(paint(piece.translate((random() - 0.5) * 14, size * 0.16, (random() - 0.5) * 20), ['#4d4a45', '#5f5b53', '#3c3a37', '#5e3e32'][i % 4]));
+  }
+  return merge(parts);
+}
+
+/** Steel arch lining the tunnel; `section` is the shell outline from floor to crown. */
+export function tunnelRib(section) {
+  const parts = [];
+  for (let i = 0; i < section.length - 1; i++) {
+    const [x0, y0] = section[i];
+    const [x1, y1] = section[i + 1];
+    const length = Math.hypot(x1 - x0, y1 - y0);
+    const beam = new THREE.BoxGeometry(length + 0.12, 0.3, 0.42).rotateZ(Math.atan2(y1 - y0, x1 - x0));
+    parts.push(paint(beam.translate(((x0 + x1) / 2) * 0.985, (y0 + y1) / 2 - 0.08, 0), i % 2 ? '#4a3a30' : '#54463a'));
+  }
+  return merge(parts);
+}
+
+/** What surrounds a hole in the tunnel roof: a rock chimney lit from above, broken slabs and hanging bars. */
+export function breach() {
+  const random = createRandom(59);
+  const chimney = new THREE.CylinderGeometry(4.4, 4.8, 9, 14, 5, true).toNonIndexed();
+  const { position } = chimney.attributes;
+  const index = chimney.attributes.position.array;
+  for (let i = 0; i < position.count; i++) {
+    const [x, y, z] = [index[i * 3], index[i * 3 + 1], index[i * 3 + 2]];
+    const lump = 0.86 + 0.22 * Math.sin(x * 2.1 + y * 1.3) * Math.cos(z * 1.9 - y * 0.8);
+    position.setXYZ(i, x * lump * 0.86, y + 4.5, z * lump * 1.25);
+  }
+  const rock = [];
+  for (let i = 0; i < position.count; i += 3) for (const v of [i, i + 2, i + 1]) rock.push(position.getX(v), position.getY(v), position.getZ(v));
+  const inner = new THREE.BufferGeometry();
+  inner.setAttribute('position', new THREE.Float32BufferAttribute(rock, 3));
+  inner.computeVertexNormals();
+  const walls = paint(inner, '#8b8f8a');
+  for (let i = 0; i < walls.attributes.aGlow.count; i++) walls.attributes.aGlow.setX(i, 0.015 + 0.2 * (rock[i * 3 + 1] / 9) ** 1.6);
+  const parts = [walls, paint(new THREE.CircleGeometry(6, 14).rotateX(Math.PI / 2).translate(0, 8.8, 0), '#e6f1f2', 0.42)];
+  for (let i = 0; i < 16; i++) {
+    const angle = (i / 16) * Math.PI * 2 + random() * 0.3;
+    const x = Math.cos(angle) * 3.1;
+    const z = Math.sin(angle) * 4.9;
+    const slab = fracturedStone(random, [1.3 + random() * 1.9, 0.6, 1.3 + random() * 1.6], 13);
+    slab.rotateZ((random() - 0.4) * 0.9).rotateX((random() - 0.5) * 0.9).rotateY(-angle).translate(x, 0.05 + random() * 0.3, z);
+    parts.push(paint(slab, i % 3 ? '#6e716e' : '#585b59'));
+    const drop = 0.7 + random() * 1.9;
+    const [endX, endZ] = [x * 0.88 + (random() - 0.5) * drop, z * 0.88 + (random() - 0.5) * drop];
+    parts.push(pipe([[x * 0.95, 0.1, z * 0.95], [x * 0.84, -drop * 0.35, z * 0.84], [endX, -drop, endZ]], 0.028, '#5a3020', { sides: 4, steps: 5 }));
   }
   return merge(parts);
 }
