@@ -1,68 +1,75 @@
-import { clamp } from '../core/math.js';
-import { createGain, playNoise, playTone } from './synth.js';
+import { CAR } from '../config.js';
+import { clamp, lerp } from '../core/math.js';
+import { createShuffle, createVoices } from './voices.js';
 
-const DEBRIS_RANGE = 180;
-const DEBRIS_INTERVAL = 0.07;
+const LEVEL = { heavy: 1.15, light: 0.95, debris: 1.1, landing: 0.8, splash: 0.75, nearMiss: 0.6 };
+const VOICES = 14;
+const HARDEST_LANDING = 5.5;
+const DEEP_WATER = 0.1;
+const LIMITS = { debrisLand: 0.07, impact: 0.05, land: 0.15, splash: 0.25, nearMiss: 0.1 };
 
-/** One-shot sounds, keyed by the event that triggers them. */
-export function createEffects(audio, mixer) {
-  const pan = [-0.7, 0.7].map((value) => {
-    const node = audio.createStereoPanner();
-    node.pan.value = value;
-    node.connect(mixer.sfx);
-    return node;
-  });
-  const near = createGain(audio, 1, mixer.sfx);
-  let lastDebris = -1;
+const CAMERA_DISTANCE = 7;
+const REFERENCE_DISTANCE = 26;
+const AIR_ABSORPTION = 75;
 
-  const noise = (shape, destination = near) =>
-    playNoise(audio, destination, mixer.noise, { time: audio.currentTime, ...shape });
-  const tone = (shape) => playTone(audio, near, { time: audio.currentTime, ...shape });
-
+/** How a sound at track position (s, x) reaches the camera behind the car. */
+export function hear(player, s = player.s, x = player.x) {
+  const ahead = s - player.s + CAMERA_DISTANCE;
+  const aside = x - player.x;
+  const distance = Math.hypot(ahead, aside);
   return {
-    impact({ heavy, strength = 1 }) {
-      const force = clamp(strength, 0.3, 1);
+    pan: clamp((1.3 * aside) / distance, -0.9, 0.9),
+    level: REFERENCE_DISTANCE / (REFERENCE_DISTANCE + Math.max(0, distance - CAMERA_DISTANCE)),
+    cutoff: 700 + 19000 * Math.exp(-distance / AIR_ABSORPTION),
+  };
+}
+
+/** One-shot sounds by the name of the event that causes them. */
+export function createEffects(audio, mixer, sounds) {
+  const voices = createVoices(audio, mixer.effects, VOICES);
+  const pick = createShuffle();
+  const lastPlayed = {};
+  const vary = (rate) => rate * (0.94 + 0.12 * Math.random());
+
+  const reactions = {
+    impact(now, { heavy, s, x, strength }, player) {
+      const { pan } = hear(player, s, x);
       if (heavy) {
-        tone({ type: 'sine', from: 120, to: 32, peak: force, decay: 0.55 });
-        noise({ filter: 'lowpass', from: 2600, to: 120, peak: force, decay: 0.7 });
-        noise({ filter: 'bandpass', from: 3400, q: 6, peak: force * 0.3, decay: 0.3 });
+        mixer.duck(now, 0.45, { engine: 0.45, music: 0.6 });
+        const level = LEVEL.heavy * lerp(0.55, 1, strength);
+        voices.play(now, pick(sounds.heavyImpact), { level, pan, rate: vary(1.1 - 0.15 * strength), priority: 3 });
       } else {
-        tone({ type: 'triangle', from: 260, to: 90, peak: force * 0.4, decay: 0.14 });
-        noise({ filter: 'bandpass', from: 1900, to: 700, q: 1.5, peak: force * 0.6, decay: 0.22 });
+        mixer.duck(now, 0.1, { engine: 0.3, music: 0.3 });
+        const level = LEVEL.light * lerp(0.5, 1, strength);
+        voices.play(now, pick(sounds.lightImpact), { level, pan, rate: vary(1), priority: 2 });
       }
     },
-    debrisLand({ size = 1, distance = 0 }) {
-      const closeness = 1 - clamp(distance / DEBRIS_RANGE, 0, 1);
-      if (closeness <= 0 || audio.currentTime - lastDebris < DEBRIS_INTERVAL) return;
-      lastDebris = audio.currentTime;
-      const peak = closeness * closeness * clamp(0.3 + size * 0.25, 0, 0.9);
-      tone({ type: 'sine', from: 80, to: 30, peak, decay: 0.4 });
-      noise({ filter: 'lowpass', from: 300 + closeness * 1200, to: 80, peak, decay: 0.8 });
+    debrisLand(now, { s, x, size }, player) {
+      const { pan, level, cutoff } = hear(player, s, x);
+      const rate = vary(1.25 - 0.2 * clamp(size, 0.5, 2));
+      voices.play(now, pick(sounds.debrisLanding), { level: LEVEL.debris * level, pan, cutoff, rate });
     },
-    nearMiss({ side }) {
-      noise(
-        { filter: 'bandpass', from: 500, to: 2600, q: 2, peak: 0.55, attack: 0.09, decay: 0.2 },
-        pan[side > 0 ? 1 : 0],
-      );
+    nearMiss(now, { side }) {
+      voices.play(now, pick(sounds.nearMiss), { level: LEVEL.nearMiss, pan: 0.75 * side, rate: vary(1), priority: 2 });
     },
-    land({ force = 0.5 }) {
-      const peak = clamp(force, 0.2, 0.8);
-      tone({ type: 'sine', from: 95, to: 40, peak, decay: 0.25 });
-      noise({ filter: 'lowpass', from: 900, to: 150, peak: peak * 0.6, decay: 0.2 });
+    land(now, { force }) {
+      const hardness = clamp(force / HARDEST_LANDING, 0, 1);
+      if (hardness < 0.08) return;
+      const level = LEVEL.landing * hardness ** 0.7;
+      voices.play(now, pick(sounds.landing), { level, rate: vary(1.15 - 0.25 * hardness), priority: 2 });
     },
-    boost({ active }) {
-      if (!active) return;
-      noise({ filter: 'bandpass', from: 350, to: 3800, q: 1.2, peak: 0.6, attack: 0.18, decay: 0.55 });
-      tone({ type: 'sawtooth', from: 90, to: 320, peak: 0.12, attack: 0.1, decay: 0.45 });
+    splash(now, { depth, speed }) {
+      const pace = clamp(speed / CAR.boostSpeed, 0.15, 1);
+      const level = LEVEL.splash * pace * lerp(0.35, 1, clamp(depth / DEEP_WATER, 0, 1));
+      voices.play(now, pick(sounds.splash), { level, rate: vary(1.2 - 0.25 * pace) });
     },
-    checkpoint() {
-      [587.33, 880, 1174.66].forEach((pitch, i) =>
-        tone({ time: audio.currentTime + i * 0.09, type: 'triangle', from: pitch, peak: 0.28, decay: 0.35 }),
-      );
-    },
-    splash({ speed = 40 }) {
-      const peak = clamp(speed / 80, 0.25, 0.8);
-      noise({ filter: 'bandpass', from: 3200, to: 500, q: 0.7, peak, attack: 0.03, decay: 0.6 });
+  };
+
+  return {
+    play(name, now, payload, player) {
+      if (now - (lastPlayed[name] ?? -1) < LIMITS[name]) return;
+      lastPlayed[name] = now;
+      reactions[name](now, payload, player);
     },
   };
 }
