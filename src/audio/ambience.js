@@ -1,50 +1,38 @@
-import { clamp } from '../core/math.js';
-import { createFilter, createGain, createGlide, createNoiseLoop, createOscillator } from './synth.js';
+import { CAR } from '../config.js';
+import { clamp, smoothstep } from '../core/math.js';
+import { createLoop } from './nodes.js';
 
-const TOP_SPEED = 98;
+const LEVEL = { wind: 0.26, road: 0.21, screech: 0.42, skid: 0.3, rain: 0.17, water: 0.37, tunnel: 0.23, sand: 0.15 };
+const FULL_WATER = 0.16;
 
-/** Continuous beds: tyres, wind, rain, water, collapse rumble and the tunnel reverb. */
-export function createAmbience(audio, mixer) {
-  const createBed = (type, frequency, q) => {
-    const filter = createFilter(audio, type, frequency, q);
-    const gain = createGain(audio, 0, mixer.sfx);
-    filter.connect(gain);
-    createNoiseLoop(audio, mixer.noise, filter);
-    return { level: createGlide(audio, gain.gain), tone: createGlide(audio, filter.frequency), filter, gain };
+/** Continuous sounds of the car meeting air, road and weather. */
+export function createAmbience(audio, mixer, sounds) {
+  const beds = Object.fromEntries(
+    Object.keys(LEVEL).map((name) => [name, createLoop(audio, sounds[name][0], mixer.effects, 0.09)]),
+  );
+  const set = (name, now, level, rate) => {
+    beds[name].level(now, LEVEL[name] * level);
+    beds[name].rate(now, rate);
   };
 
-  const screech = createBed('bandpass', 1500, 9);
-  const squeal = createOscillator(audio, 'triangle', 900, createGain(audio, 0.05, screech.gain));
-  createOscillator(audio, 'sine', 17, createGain(audio, 45, squeal.frequency));
-  const wind = createBed('lowpass', 500, 0.5);
-  const rain = createBed('highpass', 3200, 0.4);
-  const water = createBed('bandpass', 2400, 0.8);
-  const rumble = createBed('lowpass', 95, 1.2);
-  const roar = createBed('bandpass', 260, 0.8);
-  const subGain = createGain(audio, 0, mixer.sfx);
-  createOscillator(audio, 'sine', 34, subGain);
-  const sub = createGlide(audio, subGain.gain, 0.2);
-  const reverb = createGlide(audio, mixer.send.gain, 0.3);
-
   return {
-    update({ speed, slip, waterDepth, grounded }, proximity, { rain: rainfall, enclosed }) {
-      const pace = clamp(speed / TOP_SPEED, 0, 1);
-      const skid = grounded ? clamp((slip - 0.15) / 0.85, 0, 1) * Math.min(1, pace * 3) : 0;
-      screech.level(skid * 0.55);
-      screech.tone(1100 + pace * 700);
-      wind.level(pace * pace * 0.4);
-      wind.tone(300 + pace * 1100);
-      rain.level(rainfall * 0.07);
-      water.level(clamp(waterDepth / 0.16, 0, 1) * pace * 0.75);
-      water.tone(1500 + pace * 2000);
-      rumble.level(0.12 + proximity * proximity * 1.6);
-      roar.level(proximity * proximity * 0.55);
-      sub(proximity * proximity * 0.22);
-      reverb(enclosed * 0.6);
-    },
-    silence() {
-      for (const bed of [screech, wind, rain, water, rumble, roar]) bed.level(0);
-      sub(0);
+    update(now, player, atmosphere, level, pace) {
+      const speed = clamp(player.speed / CAR.boostSpeed, 0, 1);
+      const open = 1 - atmosphere.enclosed;
+      const contact = player.grounded ? level : 0;
+      const skid = contact * smoothstep(0.12, 0.75, player.slip) * smoothstep(0.02, 0.25, speed);
+      const dry = 1 - 0.6 * clamp(atmosphere.wetness, 0, 1);
+      const turn = Math.abs(player.steer);
+      const water = contact * clamp(player.waterDepth / FULL_WATER, 0, 1) * smoothstep(0, 0.4, speed);
+
+      set('wind', now, level * speed ** 2 * (0.7 + 0.3 * open), (0.7 + 0.45 * speed) * pace);
+      set('road', now, contact * speed ** 1.3, (0.5 + 0.6 * speed) * pace);
+      set('screech', now, skid * dry * (player.drifting ? 1 : 0.7), (0.86 + 0.14 * turn + 0.12 * speed) * pace);
+      set('skid', now, skid, (0.75 + 0.35 * speed) * pace);
+      set('rain', now, level * atmosphere.rain * (0.65 + 0.35 * speed), pace);
+      set('water', now, water, (0.8 + 0.3 * speed) * pace);
+      set('tunnel', now, level * atmosphere.enclosed, pace);
+      set('sand', now, level * open * smoothstep(0.3, 1, atmosphere.dust), (0.85 + 0.25 * speed) * pace);
     },
   };
 }
