@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { VIEW } from '../config.js';
+import { lerp } from '../core/math.js';
 import { SLOT_COUNT } from './streaming.js';
 
 /**
  * A strip mesh that follows the track: one block of rows per chunk slot in a single buffer.
- * `profile` lists cross-section points { x, y, u }; consecutive pairs form faces unless `gap` is set.
+ * `profile` lists cross-section points { x, y, u, seaY?, around? }; consecutive pairs form faces.
+ * `around`, if given, replaces the row's z in the extra attribute.
  */
 export function createRibbon(track, profile, segments, material, extraName) {
-  const faces = [];
-  for (let i = 0; i < profile.length - 1; i++) if (!profile[i].gap) faces.push(i);
+  const faces = profile.slice(1).map((_, i) => i);
 
   const rows = segments + 1;
   const perSlot = rows * faces.length * 2;
@@ -47,21 +48,21 @@ export function createRibbon(track, profile, segments, material, extraName) {
 
   const point = new THREE.Vector3();
 
-  /** `rowAt(row)` returns { s, z, w } for each row; a null s collapses the row. */
+  /** `rowAt(row)` returns { s, z, w, sea? } for each row; a null s collapses the row and `sea` 0..1 lowers it to seaY. */
   const write = (slot, rowAt) => {
     let vertex = slot * perSlot;
     for (let row = 0; row < rows; row++) {
-      const { s, z, w } = rowAt(row);
+      const { s, z, w, sea = 0 } = rowAt(row);
       const yaw = s === null ? 0 : track.yaw(s);
       for (let face = 0; face < faces.length; face++) {
         const flat = faceNormals[face];
         for (let end = 0; end < 2; end++) {
           const corner = profile[faces[face] + end];
           if (s === null) point.set(0, -50, 0);
-          else track.toWorld(s, corner.x, corner.y, point);
+          else track.toWorld(s, corner.x, lerp(corner.y, corner.seaY ?? corner.y, sea), point);
           position.setXYZ(vertex, point.x, point.y, point.z);
           normal.setXYZ(vertex, flat.x * Math.cos(yaw), flat.y, -flat.x * Math.sin(yaw));
-          extra.setXYZW(vertex, corner.u, s ?? 0, z, w);
+          extra.setXYZW(vertex, corner.u, s ?? 0, corner.around ?? z, w);
           vertex++;
         }
       }
