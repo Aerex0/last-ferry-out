@@ -1,74 +1,96 @@
 import * as THREE from 'three';
-import { CAR } from '../config.js';
-import { clamp, damp, smoothstep } from '../core/math.js';
+import { createAmbientOcclusion } from './ambientOcclusion.js';
 import { createBloom } from './bloom.js';
-import { FINAL_SHADER } from './finalShader.js';
+import { createComposite } from './composite.js';
+import { createDisplay } from './display.js';
+import { createEffectLevels } from './effectLevels.js';
+import { installEmissiveMask } from './emissiveMask.js';
 import { createFullscreenPass } from './fullscreen.js';
+import { createHalfScene } from './halfScene.js';
+import { createMotionBlur } from './motionBlur.js';
+import { pictureSize } from './resolution.js';
+import { createScreenView } from './screenView.js';
+import { createSunShafts } from './sunShafts.js';
 
-const MAX_BLUR = 0.055;
-const BLOOM_SCALE = 0.55;
+/** High smooths edges with real samples and shades contacts, medium filters the edges, low keeps only the essentials. */
+const DETAIL = {
+  high: { samples: 4, supersampling: 1.25, without: {} },
+  medium: { samples: 0, supersampling: 1, without: { contact: 0 } },
+  low: { samples: 0, supersampling: 1, without: { contact: 0, travel: 0, fringe: 0, shafts: 0, haze: 0, rain: 0 } },
+};
 
+/** Scene, then: half-size copy, streaks, bloom, sun shafts, contact shading, one composite, and the canvas. */
 export function createPostProcessing(ctx) {
-  const { renderer, scene, camera, quality, events } = ctx;
+  const { renderer, scene, camera, quality } = ctx;
   renderer.toneMapping = THREE.NoToneMapping;
+  installEmissiveMask();
 
-  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  const target = new THREE.WebGLRenderTarget(1, 1, {
+    type: THREE.HalfFloatType,
+    depthTexture: new THREE.DepthTexture(1, 1),
+  });
   const pass = createFullscreenPass(renderer);
-  const bloom = createBloom(pass);
-  const uniforms = {
-    scene: { value: target.texture },
-    bloom: { value: bloom.texture },
-    texel: { value: new THREE.Vector2() },
-    bloomStrength: { value: 0 },
-    blur: { value: 0 },
-    aberration: { value: 0 },
-    danger: { value: 0 },
-    time: { value: 0 },
-    tint: { value: new THREE.Vector3(1, 1, 1) },
-    saturation: { value: 1 },
-    contrast: { value: 1 },
-  };
-  const final = pass.material(FINAL_SHADER, uniforms);
-
-  let impact = 0;
-  let boost = 0;
+  const view = createScreenView(ctx);
+  const effects = createEffectLevels(ctx);
+  const halfScene = createHalfScene(pass, target, view);
+  const motionBlur = createMotionBlur(pass, halfScene, view);
+  const bloom = createBloom(pass, halfScene.glow);
+  const sunShafts = createSunShafts(pass, target, view);
+  const occlusion = createAmbientOcclusion(pass, target, view);
+  const composite = createComposite(pass, target, {
+    streaks: motionBlur.texture,
+    light: bloom.target.texture,
+    openness: occlusion.texture,
+    view,
+  });
+  const display = createDisplay(pass);
+  let detail = DETAIL.medium;
   let presented = false;
-  events.on('impact', ({ heavy }) => (impact = heavy ? 1 : 0.45));
 
-  const animate = (dt, player, run, atmosphere) => {
-    const running = run.phase === 'running';
-    const speed = running ? smoothstep(CAR.cruiseSpeed * 0.55, CAR.boostSpeed, player.speed) : 0;
-    boost = damp(boost, running && player.boosting ? 1 : 0, 6, dt);
-    impact = damp(impact, 0, 4, dt);
-    uniforms.blur.value = MAX_BLUR * clamp(speed * speed * 0.75 + boost * 0.4, 0, 1);
-    uniforms.aberration.value = speed * 0.003 + boost * 0.006 + impact * 0.016;
-    uniforms.danger.value = running ? run.wave.proximity : 0;
-    uniforms.time.value = (uniforms.time.value + dt) % 100;
-    uniforms.tint.value.fromArray(atmosphere.gradeTint);
-    uniforms.saturation.value = atmosphere.gradeSaturation;
-    uniforms.contrast.value = atmosphere.gradeContrast;
+  const setSamples = (samples) => {
+    if (target.samples === samples) return;
+    target.samples = samples;
+    target.dispose();
+  };
+
+  const levelsFor = (player, run, atmosphere) => {
+    const levels = effects.update(performance.now(), player, run, atmosphere);
+    if (!quality.settings.bloom) levels.glow = 0;
+    levels.shafts *= levels.glow > 0 ? view.sunInView : 0;
+    return Object.assign(levels, detail.without);
   };
 
   return {
     setSize(width, height) {
-      const ratio = quality.settings.pixelRatio;
-      if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
-      renderer.setSize(width, height, false);
-      const pixelsWide = Math.max(1, Math.floor(width * ratio));
-      const pixelsHigh = Math.max(1, Math.floor(height * ratio));
-      target.setSize(pixelsWide, pixelsHigh);
-      bloom.setSize(pixelsWide, pixelsHigh);
-      uniforms.texel.value.set(1 / pixelsWide, 1 / pixelsHigh);
+      detail = DETAIL[quality.level] ?? DETAIL.medium;
+      const size = pictureSize(width, height, {
+        pixelRatio: quality.settings.pixelRatio,
+        supersampling: detail.supersampling,
+        deviceRatio: window.devicePixelRatio || 1,
+      });
+      renderer.setDrawingBufferSize(size.canvasWidth, size.canvasHeight, 1);
+      setSamples(detail.samples);
+      target.setSize(size.width, size.height);
+      for (const stage of [halfScene, motionBlur, bloom, sunShafts, occlusion]) stage.setSize(size.width, size.height);
+      display.setSize(size.width, size.height, { multisampled: detail.samples > 0, quick: detail === DETAIL.low });
     },
+
+    /** The first frame draws every pass, so that no shader is compiled during play. */
     render(dt, player, run, atmosphere) {
-      animate(dt, player, run, atmosphere);
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
-      const glow = quality.settings.bloom ? atmosphere.bloom * BLOOM_SCALE : 0;
-      uniforms.bloomStrength.value = glow;
-      if (glow > 0) bloom.render(renderer, target);
-      pass.render(final, null);
-      if (!presented) {
+      view.update(player, atmosphere);
+      const levels = levelsFor(player, run, atmosphere);
+      const everything = !presented;
+
+      if (everything || levels.travel > 0 || levels.glow > 0) halfScene.render(levels);
+      if (everything || levels.travel > 0) motionBlur.render(levels);
+      if (everything || levels.glow > 0) bloom.render();
+      if (everything || levels.shafts > 0) sunShafts.render(bloom.target, levels, atmosphere);
+      if (everything || levels.contact > 0) occlusion.render(atmosphere);
+      composite.render(display.image, levels, atmosphere, everything);
+      display.render(levels.frame, everything);
+      if (everything) {
         presented = true;
         document.documentElement.classList.add('ready');
       }
