@@ -8,6 +8,7 @@ const VERTEX = /* glsl */ `
   }
 `;
 
+/** One oversized triangle and the materials drawn with it. Blended materials add to what the target already holds. */
 export function createFullscreenPass(renderer) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
@@ -16,19 +17,15 @@ export function createFullscreenPass(renderer) {
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   return {
-    material: (fragmentShader, uniforms, options) =>
-      new THREE.ShaderMaterial({
-        vertexShader: VERTEX,
-        fragmentShader,
-        uniforms,
-        depthTest: false,
-        depthWrite: false,
-        ...options,
-      }),
+    material: (options) =>
+      new THREE.ShaderMaterial({ vertexShader: VERTEX, depthTest: false, depthWrite: false, ...options }),
+    additive: { blending: THREE.AdditiveBlending, transparent: true },
     render(material, target) {
       mesh.material = material;
+      renderer.autoClear = !material.transparent;
       renderer.setRenderTarget(target);
       renderer.render(mesh, camera);
+      renderer.autoClear = true;
     },
   };
 }
