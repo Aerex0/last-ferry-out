@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as THREE from 'three';
 import { CAR, ROAD, laneCenter } from '../src/config.js';
 import { OBSTACLES, ZONE_TYPES, footprint } from '../src/hazards/catalog.js';
-import { sweptHit } from '../src/hazards/collision.js';
+import { deflection, sweptHit } from '../src/hazards/collision.js';
+import { createHazards } from '../src/hazards/hazards.js';
 import { FIRST_ROW, MIN_ROW_SPACING, createSpawnPlan, keepClearMask } from '../src/hazards/spawnPlan.js';
+import { createEvents } from '../src/core/events.js';
+import { createPlayer, placePlayer, stepPlayer } from '../src/vehicle/physics.js';
 import { zoneAt } from '../src/world/route.js';
+import { createTrack } from '../src/world/track.js';
 
 const rowsFor = (seed, difficulty, count = 300) => {
   const plan = createSpawnPlan(seed);
@@ -82,4 +87,42 @@ test('a turned obstacle is tested in its own frame', () => {
   const bus = { s: 100, x: 0, angle: 0.5, halfWidth: 1.45, halfLength: 4.75, height: 2.6 };
   assert.ok(sweptHit(bus, 103, -1.6, 0, 103.1, -1.6, 0));
   assert.ok(!sweptHit(bus, 104, 4, 0, 104.1, 4, 0));
+});
+
+test('a car is deflected to the nearer side, but never off the road', () => {
+  const jersey = { type: 'jersey', s: 100, x: 1.8, angle: 0 };
+  assert.equal(deflection(jersey, 2.5, {}).away, 1);
+  assert.equal(deflection(jersey, 1.2, {}).away, -1);
+  assert.equal(deflection({ ...jersey, x: 5.4 }, 5.8, {}).away, -1);
+  assert.ok(deflection(jersey, 4.1, {}).bite < 0.2);
+  assert.equal(deflection(jersey, 1.8, {}).bite, 1);
+});
+
+function driveThroughTraffic(seconds, boost) {
+  const events = createEvents();
+  const track = createTrack();
+  const hits = [];
+  events.on('impact', (hit) => hits.push(hit));
+  const ctx = { scene: new THREE.Scene(), track, events, particles: { emit() {} } };
+  const hazards = createHazards(ctx);
+  const player = createPlayer();
+  placePlayer(player, track, { s: 150, speed: CAR.cruiseSpeed });
+  const run = { phase: 'running', difficulty: 1 };
+  const controls = { steer: 0, throttle: 1, brake: 0, handbrake: false, boost };
+  let slowest = Infinity;
+  for (let i = 0; i < seconds * 60; i++) {
+    stepPlayer(player, controls, 1 / 60, ctx);
+    hazards.update(1 / 60, player, run);
+    hazards.draw(1 / 60, player, run);
+    slowest = Math.min(slowest, player.speed);
+  }
+  return { hits, player, slowest };
+}
+
+test('driving blindly hits both kinds of obstacle and never gets stuck', () => {
+  const { hits, player, slowest } = driveThroughTraffic(60, true);
+  assert.ok(hits.some(({ heavy }) => heavy) && hits.some(({ heavy }) => !heavy));
+  assert.ok(hits.every(({ strength }) => strength > 0 && strength <= 1));
+  assert.ok(slowest > 8, `${slowest}`);
+  assert.ok(player.s > 150 + 60 * 25, `${player.s}`);
 });
