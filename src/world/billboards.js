@@ -3,6 +3,7 @@ import * as THREE from 'three';
 const vertex = (motion) => `
 attribute vec4 aInfo;
 uniform float uTime;
+uniform float uWaveS;
 varying vec2 vUv;
 varying vec3 vTint;
 varying vec4 vInfo;
@@ -50,11 +51,20 @@ const SMOKE_BODY = `
   gl_FragColor = vec4(vTint * (0.5 + billow) + ember, alpha);
   #include <fog_fragment>`;
 
+// A fire on a facade carries the facade's route position in aInfo.w and sinks with it when the collapse arrives.
+const SINK_MOTION = `
+  float sunk = aInfo.w > 0.0 ? clamp((uWaveS - aInfo.w + 90.0) / 130.0, 0.0, 1.0) : 0.0;
+  centre.y -= sunk * sunk * 10.0 + sunk * sunk * sunk * 48.0;
+  size *= 1.0 - smoothstep(0.45, 0.8, sunk);`;
+
 const FLAME_BODY = `
-  float flicker = texture2D(uNoise, vec2(vUv.x * 0.8 + vInfo.x, vUv.y * 0.6 - uTime * 0.9)).g;
-  float shape = 1.0 - length(vec2(centred.x * (1.0 + vUv.y), centred.y * 0.8 + 0.2));
-  float heat = clamp(shape * 1.8 + (flicker - 0.55) * 1.8, 0.0, 1.0);
-  vec3 colour = mix(vec3(1.0, 0.16, 0.01), vec3(1.0, 0.7, 0.25), heat) * heat * 6.0;
+  float lick = texture2D(uNoise, vec2(vUv.x * 0.8 + vInfo.x, vUv.y * 0.6 - uTime * 0.9)).g;
+  float curl = texture2D(uNoise, vec2(vUv.x * 2.1 - vInfo.x, vUv.y * 1.3 - uTime * 1.7)).r;
+  float flicker = lick * 0.65 + curl * 0.35;
+  float shape = 1.0 - length(vec2(centred.x * (0.9 + vUv.y * 1.3), centred.y * 0.8 + 0.2));
+  float rooted = smoothstep(0.02, 0.3, vUv.y + (flicker - 0.5) * 0.3 - centred.x * centred.x * 0.15);
+  float heat = clamp(shape * 1.8 + (flicker - 0.55) * 2.6, 0.0, 1.0) * rooted;
+  vec3 colour = mix(vec3(1.0, 0.13, 0.01), vec3(1.0, 0.6, 0.18), heat * heat) * heat * 4.2;
   gl_FragColor = vec4(colour, smoothstep(0.02, 0.25, heat));
   #include <fog_fragment>`;
 
@@ -64,13 +74,13 @@ const GLOW_BODY = `
   float flicker = vInfo.y > 0.0 ? 0.65 + 0.35 * sin(uTime * 13.0 + vInfo.y) * sin(uTime * 7.3 + vInfo.y * 3.0) : 1.0;
   float strength = halo * vInfo.x * flicker;
   #ifdef USE_FOG
-    strength *= exp(-pow(fogDensity * 0.6 * vFogDepth, 2.0));
+    strength *= exp(-pow(fogDensity * 0.6 * length(vFogRay), 2.0));
   #endif
   gl_FragColor = vec4(vTint * strength, 1.0);`;
 
 const create = (uniforms, motion, body, blending) =>
   new THREE.ShaderMaterial({
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: uniforms.uTime, uNoise: uniforms.uNoise },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: uniforms.uTime, uNoise: uniforms.uNoise, uWaveS: uniforms.uWaveS },
     vertexShader: vertex(motion),
     fragmentShader: fragment(body),
     blending,
@@ -81,6 +91,6 @@ const create = (uniforms, motion, body, blending) =>
 
 export const createBillboardMaterials = (uniforms) => ({
   smoke: create(uniforms, SMOKE_MOTION, SMOKE_BODY, THREE.NormalBlending),
-  flame: create(uniforms, '', FLAME_BODY, THREE.NormalBlending),
-  glow: create(uniforms, '', GLOW_BODY, THREE.AdditiveBlending),
+  flame: create(uniforms, SINK_MOTION, FLAME_BODY, THREE.NormalBlending),
+  glow: create(uniforms, SINK_MOTION, GLOW_BODY, THREE.AdditiveBlending),
 });
