@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { CAR, HITS, ROAD, laneCenter } from '../src/config.js';
 import { OBSTACLES, ZONE_TYPES, footprint } from '../src/hazards/catalog.js';
-import { deflection, sweptHit } from '../src/hazards/collision.js';
+import { deflection, separation, sweptHit } from '../src/hazards/collision.js';
 import { createHazards } from '../src/hazards/hazards.js';
 import { FIRST_ROW, MIN_ROW_SPACING, createSpawnPlan, keepClearMask } from '../src/hazards/spawnPlan.js';
 import { createEvents } from '../src/core/events.js';
@@ -193,4 +193,23 @@ test('driving blindly hits both kinds of obstacle and never gets stuck', () => {
   assert.ok(hits.every(({ strength }) => strength > 0 && strength <= 1));
   assert.ok(slowest > 8, `${slowest}`);
   assert.ok(player.s > 150 + 60 * 25, `${player.s}`);
+});
+
+test('an obstacle that was hit is moved out of the car, never off the road', () => {
+  const push = { s: 0, x: 0 };
+  for (const type of ['rock', 'slab', 'jersey', 'bus']) {
+    for (const angle of [0, 0.3, 1.2]) {
+      for (const x of [-7, 0, 7]) {
+        const obstacle = { ...OBSTACLES[type], s: 103, x, angle };
+        for (let i = 0; i < 4 && separation(obstacle, 100, x * 0.9, 0, push); i++) {
+          obstacle.s += push.s;
+          obstacle.x += push.x;
+        }
+        const label = `${type} at ${x}, angle ${angle}`;
+        assert.ok(!separation(obstacle, 100, x * 0.9, 0, push) || Math.hypot(push.s, push.x) < 1e-6, label);
+        assert.ok(Math.abs(obstacle.x) <= ROAD.halfWidth + 1e-9, label);
+      }
+    }
+  }
+  assert.ok(!separation({ ...OBSTACLES.rock, s: 100, x: 0, angle: 0 }, 100, 0, 3, push));
 });
