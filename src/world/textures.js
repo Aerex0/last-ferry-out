@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { createRandom } from '../core/math.js';
 
 const NOISE_SIZE = 256;
-const FACADE_SIZE = 256;
 export const SIGN_ROWS = 8;
 const SIGN_WORDS = ['HOTEL', 'NOODLES', '24 HOUR', 'PARKING', 'PHARMACY', 'ARCADE', 'METRO', 'LIQUOR'];
 
@@ -48,8 +47,18 @@ function cellEdges(random, cells) {
   };
 }
 
+const finishNoise = (texture, anisotropy) => {
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = anisotropy;
+  texture.needsUpdate = true;
+  return texture;
+};
+
 /** Tileable: r, g = two soft noises, b = grain, a = crack web (dark on the lines). */
-export function createNoiseTexture() {
+export function createNoiseTexture(anisotropy) {
   const random = createRandom(91);
   const soft = fbm(random, 4);
   const other = fbm(random, 8);
@@ -69,14 +78,7 @@ export function createNoiseTexture() {
       );
     }
   }
-  const texture = new THREE.DataTexture(data, NOISE_SIZE, NOISE_SIZE);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.anisotropy = 4;
-  texture.needsUpdate = true;
-  return texture;
+  return finishNoise(new THREE.DataTexture(data, NOISE_SIZE, NOISE_SIZE), anisotropy);
 }
 
 const createCanvas = (width, height) => {
@@ -86,69 +88,38 @@ const createCanvas = (width, height) => {
   return canvas.getContext('2d', { willReadFrequently: true });
 };
 
-// Each style paints one 64 px cell (one window bay by one floor): wall first, then glass rectangles.
-const FACADE_STYLES = [
-  { wall: '#8d99a6', glass: '#3a5268', panes: [[2, 3, 29, 52], [33, 3, 29, 52]] },
-  { wall: '#b0a596', glass: '#26303a', panes: [[14, 12, 36, 38]] },
-  { wall: '#9c9a94', glass: '#2c3d46', panes: [[0, 20, 64, 30]] },
-  { wall: '#7d5a4c', glass: '#1d242c', panes: [[8, 10, 18, 44], [38, 10, 18, 44]] },
-];
-
-function paintFacade(style, random) {
-  const color = createCanvas(FACADE_SIZE, FACADE_SIZE);
-  const mask = createCanvas(FACADE_SIZE, FACADE_SIZE);
-  color.fillStyle = style.wall;
-  color.fillRect(0, 0, FACADE_SIZE, FACADE_SIZE);
-  mask.fillStyle = '#000';
-  mask.fillRect(0, 0, FACADE_SIZE, FACADE_SIZE);
-  for (let y = 0; y < FACADE_SIZE; y += 64) {
-    color.fillStyle = 'rgba(0,0,0,0.35)';
-    color.fillRect(0, y + 60, FACADE_SIZE, 4);
-    for (let x = 0; x < FACADE_SIZE; x += 64) {
-      for (const [px, py, width, height] of style.panes) {
-        color.fillStyle = 'rgba(10,12,16,0.7)';
-        color.fillRect(x + px - 2, y + py - 2, width + 4, height + 4);
-        color.fillStyle = style.glass;
-        color.fillRect(x + px, y + py, width, height);
-        color.fillStyle = `rgba(190,215,235,${random() * 0.22})`;
-        color.fillRect(x + px, y + py, width, height * (0.2 + random() * 0.6));
-        mask.fillStyle = random() < 0.07 ? '#222' : '#fff';
-        mask.fillRect(x + px, y + py, width, height);
+/**
+ * Tileable water slope: rg = surface tilt from many crossing waves, so reflections break
+ * into clean ripples instead of noise blotches.
+ */
+export function createRippleTexture(anisotropy) {
+  const random = createRandom(7);
+  const waves = Array.from({ length: 22 }, () => {
+    const cycles = 2 + Math.floor(random() ** 1.5 * 13);
+    const angle = random() * Math.PI * 2;
+    return { kx: Math.round(Math.cos(angle) * cycles), ky: Math.round(Math.sin(angle) * cycles), phase: random() * 6.28 };
+  });
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let slopeX = 0;
+      let slopeY = 0;
+      for (const { kx, ky, phase } of waves) {
+        const slope = Math.cos(((kx * x + ky * y) / size) * Math.PI * 2 + phase) / Math.sqrt(Math.hypot(kx, ky) + 1);
+        slopeX += slope * kx;
+        slopeY += slope * ky;
       }
+      data.set([128 + slopeX * 6, 128 + slopeY * 6, 0, 255], (y * size + x) * 4);
     }
   }
-  for (let i = 0; i < 90; i++) {
-    color.fillStyle = `rgba(20,18,16,${random() * 0.18})`;
-    color.fillRect(random() * FACADE_SIZE, random() * FACADE_SIZE, 1 + random() * 5, 10 + random() * 60);
-  }
-  return [color, mask].map((context) => context.getImageData(0, 0, FACADE_SIZE, FACADE_SIZE).data);
-}
-
-/** Layered facade atlas: rgb = albedo, a = glass. */
-export function createFacadeTexture() {
-  const random = createRandom(17);
-  const layerBytes = FACADE_SIZE * FACADE_SIZE * 4;
-  const data = new Uint8Array(layerBytes * FACADE_STYLES.length);
-  FACADE_STYLES.forEach((style, layer) => {
-    const [color, mask] = paintFacade(style, random);
-    const offset = layer * layerBytes;
-    data.set(color, offset);
-    for (let i = 3; i < layerBytes; i += 4) data[offset + i] = mask[i - 3];
-  });
-  const texture = new THREE.DataArrayTexture(data, FACADE_SIZE, FACADE_SIZE, FACADE_STYLES.length);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.anisotropy = 4;
-  texture.needsUpdate = true;
-  return texture;
+  return finishNoise(new THREE.DataTexture(data, size, size), anisotropy);
 }
 
 /** One neon word per row, white on black. */
-export function createSignTexture() {
-  const context = createCanvas(512, 64 * SIGN_ROWS);
+export function createSignTexture({ textureScale, anisotropy }) {
+  const context = createCanvas(512 * textureScale, 64 * SIGN_ROWS * textureScale);
+  context.scale(textureScale, textureScale);
   context.fillStyle = '#000';
   context.fillRect(0, 0, 512, 64 * SIGN_ROWS);
   context.textAlign = 'center';
@@ -160,12 +131,12 @@ export function createSignTexture() {
     context.strokeStyle = '#888';
     context.strokeRect(6, middle - 27, 500, 54);
     context.shadowColor = '#fff';
-    context.shadowBlur = 8;
+    context.shadowBlur = 5 * textureScale;
     context.fillStyle = '#fff';
     context.fillText(word, 256, middle + 2, 470);
     context.shadowBlur = 0;
   });
   const texture = new THREE.CanvasTexture(context.canvas);
-  texture.anisotropy = 4;
+  texture.anisotropy = anisotropy;
   return texture;
 }
