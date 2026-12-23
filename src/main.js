@@ -13,11 +13,13 @@ import { createHud } from './ui/hud.js';
 import { createScreens } from './ui/screens.js';
 import { createVehicle } from './vehicle/vehicle.js';
 import { createPlayer, resetPlayer, stepPlayer } from './vehicle/physics.js';
+import { createPlayerView } from './vehicle/playerView.js';
 import { sampleAtmosphere } from './world/route.js';
 import { createTrack } from './world/track.js';
 import { createWorld } from './world/world.js';
 
-const MAX_FRAME_TIME = 1 / 20;
+const FIXED_STEP = 1 / 60;
+const MAX_FRAME_TIME = 0.1;
 
 const canvas = document.querySelector('#view');
 const overlay = document.querySelector('#overlay');
@@ -43,15 +45,18 @@ const post = createPostProcessing(ctx);
 const audio = createAudio(ctx);
 const input = createInput(canvas);
 const player = createPlayer();
+const playerView = createPlayerView(player);
+const { view } = playerView;
 const game = createGame(ctx);
 const hud = createHud(overlay, ctx);
 
 const startRun = () => {
   audio.unlock();
-  resetPlayer(player);
+  resetPlayer(player, ctx.track);
   hazards.reset();
   world.reset();
   game.start(player);
+  playerView.remember();
 };
 
 createScreens(overlay, {
@@ -62,36 +67,54 @@ createScreens(overlay, {
 });
 
 const resize = () => {
-  const { innerWidth: width, innerHeight: height } = window;
+  const { clientWidth: width, clientHeight: height } = canvas;
+  if (width === 0 || height === 0) return;
   ctx.camera.aspect = width / height;
   ctx.camera.updateProjectionMatrix();
   post.setSize(width, height);
 };
-window.addEventListener('resize', resize);
+new ResizeObserver(resize).observe(canvas);
 events.on('quality', resize);
 resize();
 
 const atmosphere = sampleAtmosphere(0);
 let previousTime = performance.now();
+let accumulator = 0;
+
+const stepGame = () => {
+  playerView.remember();
+  stepPlayer(player, game.controls(input), FIXED_STEP, ctx);
+  hazards.update(FIXED_STEP, player, game.run);
+  game.update(FIXED_STEP, player);
+};
+
+const render = (dt) => {
+  const { run } = game;
+  sampleAtmosphere(view.s, atmosphere);
+  world.update(dt, view, run, atmosphere);
+  collapseWave.update(dt, view, run, atmosphere);
+  hazards.draw(dt, view, run);
+  vehicle.update(dt, view, atmosphere);
+  chaseCamera.update(dt, view, run, input);
+  ctx.particles.update(dt, atmosphere);
+  audio.update(dt, view, run, atmosphere);
+  hud.update(dt, view, run, hazards.blips);
+  post.render(dt, view, run, atmosphere);
+};
 
 renderer.setAnimationLoop((time) => {
-  const elapsed = (time - previousTime) / 1000;
+  const elapsed = Math.max(0, (time - previousTime) / 1000);
   previousTime = time;
-  const dt = Math.min(MAX_FRAME_TIME, Math.max(0, elapsed));
-
   ctx.quality.update(elapsed);
-  input.update(dt);
-  stepPlayer(player, game.controls(input), dt, ctx);
-  hazards.update(dt, player, game.run);
-  game.update(dt, player);
-  sampleAtmosphere(player.s, atmosphere);
+  const frameTime = Math.min(MAX_FRAME_TIME, elapsed);
+  input.update(frameTime);
 
-  world.update(dt, player, game.run, atmosphere);
-  collapseWave.update(dt, player, game.run, atmosphere);
-  vehicle.update(dt, player, atmosphere);
-  chaseCamera.update(dt, player, game.run, input);
-  ctx.particles.update(dt, atmosphere);
-  audio.update(dt, player, game.run, atmosphere);
-  hud.update(dt, player, game.run, hazards.blips);
-  post.render(dt, player, game.run, atmosphere);
+  const dt = frameTime * (game.timeScale ?? 1);
+  accumulator += dt;
+  while (accumulator >= FIXED_STEP) {
+    stepGame();
+    accumulator -= FIXED_STEP;
+  }
+  playerView.update(accumulator / FIXED_STEP);
+  render(dt);
 });
