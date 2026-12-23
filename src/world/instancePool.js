@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SLOT_COUNT } from './streaming.js';
 
 const COLOR_SIZE = 3;
@@ -15,14 +16,16 @@ const copy = (source, target, offset, length) => {
 /**
  * Shared InstancedMeshes with a fixed block of instances per chunk slot. `compose` packs the
  * blocks of the visible slots into each mesh, so unused capacity is never drawn.
+ * Options per kind: `nearOnly` skips distant chunks; `coarse` marks the simple twin of a nearOnly
+ * kind: the main view draws it only beyond the near chunks, shadows and reflections use it everywhere.
  */
-export function createInstancePool(scene) {
+export function createInstancePool(scene, mainCamera) {
   const kinds = new Map();
 
   const define = (name, options) => {
     const { geometry, material, perChunk, attributes = {} } = options;
     const capacity = perChunk * SLOT_COUNT;
-    const own = geometry.clone();
+    const own = geometry.index ? geometry.clone() : mergeVertices(geometry);
     const streams = Object.entries(attributes).map(([attribute, size]) => {
       const buffer = new THREE.InstancedBufferAttribute(new Float32Array(capacity * size), size);
       buffer.setUsage(THREE.DynamicDrawUsage);
@@ -37,21 +40,34 @@ export function createInstancePool(scene) {
     mesh.receiveShadow = Boolean(options.receiveShadow);
     if (options.depthMaterial) mesh.customDepthMaterial = options.depthMaterial;
     if (options.reflected) mesh.layers.enable(1);
-    mesh.renderOrder = options.renderOrder ?? 0;
+    mesh.renderOrder = options.renderOrder ?? (options.nearOnly ? -2 : 0);
     mesh.frustumCulled = !options.unbounded;
     mesh.boundingSphere = new THREE.Sphere();
     mesh.count = 0;
     mesh.visible = false;
     scene.add(mesh);
-    kinds.set(name, {
+    const kind = {
       mesh,
       perChunk,
       nearOnly: Boolean(options.nearOnly),
+      coarse: Boolean(options.coarse),
+      drawn: { main: 0, all: 0 },
       counts: new Int32Array(SLOT_COUNT),
       matrices: createBlock(perChunk, MATRIX_SIZE),
       colors: createBlock(perChunk, COLOR_SIZE),
       streams,
-    });
+    };
+    if (kind.coarse) splitByPass(kind);
+    kinds.set(name, kind);
+  };
+
+  const splitByPass = ({ mesh, drawn }) => {
+    mesh.onBeforeRender = (_renderer, _scene, viewer) => {
+      mesh.count = viewer === mainCamera ? drawn.main : drawn.all;
+    };
+    mesh.onBeforeShadow = () => {
+      mesh.count = drawn.all;
+    };
   };
 
   const clearSlot = (slot) => {
@@ -104,7 +120,8 @@ export function createInstancePool(scene) {
     const usable = kind.nearOnly ? Math.min(slotCount, nearCount) : slotCount;
     let total = 0;
     for (let i = 0; i < usable; i++) {
-      const slot = slots[i];
+      const slot = slots[kind.coarse ? (i + nearCount) % usable : i];
+      if (kind.coarse && i === usable - nearCount) kind.drawn.main = total;
       const count = kind.counts[slot];
       if (!count) continue;
       copy(kind.matrices[slot], mesh.instanceMatrix.array, total * MATRIX_SIZE, count * MATRIX_SIZE);
@@ -114,6 +131,8 @@ export function createInstancePool(scene) {
       }
       total += count;
     }
+    kind.drawn.all = total;
+    if (!nearCount) kind.drawn.main = total;
     mesh.count = total;
     mesh.visible = total > 0;
     if (!total) return;
