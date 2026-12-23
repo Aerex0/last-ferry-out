@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { CAR, HANDLING, HITS } from '../config.js';
 import { lerp } from '../core/math.js';
 import { createGround } from '../vehicle/vehicleBody.js';
-import { LOOSE_PIECES, OBSTACLES } from './catalog.js';
+import { LOOSE_MASS, OBSTACLES } from './catalog.js';
 
 const { loose: LOOSE } = HITS;
 const GROUND = 1;
@@ -18,42 +18,30 @@ const PARKED_Y = -50;
 
 const between = ([from, to]) => lerp(from, to, Math.random());
 
-/** A rigid piece of a model: its parts relative to the piece's centre, and where that centre sits in the model. */
-function createPiece(pieceParts, bounds, mass) {
-  const frame = new THREE.Matrix4();
-  const box = new THREE.Box3();
-  const centre = new THREE.Vector3();
-  const size = new THREE.Vector3();
+/** One part of a model as a rigid box; `centre` is where its middle sits in the model, `drawn` puts the mesh in it. */
+function createPiece({ mesh, color, matrix }, bounds, mass) {
+  const position = new THREE.Vector3();
   const quaternion = new THREE.Quaternion();
-  if (pieceParts.length === 1) pieceParts[0].matrix.decompose(centre, quaternion, size);
-  frame.makeRotationFromQuaternion(quaternion);
-  const toFrame = frame.clone().invert();
-  for (const part of pieceParts) {
-    const placed = toFrame.clone().multiply(part.matrix);
-    box.union(bounds(part.mesh).clone().applyMatrix4(placed));
-  }
-  box.getCenter(centre);
-  box.getSize(size).multiplyScalar(0.5).clampScalar(0.04, 10);
-  toFrame.premultiply(new THREE.Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z));
+  const scale = new THREE.Vector3();
+  matrix.decompose(position, quaternion, scale);
+  const middle = bounds(mesh).getCenter(new THREE.Vector3()).multiply(scale);
+  const halfExtents = bounds(mesh).getSize(new THREE.Vector3()).multiply(scale).multiplyScalar(0.5).clampScalar(0.03, 10);
   return {
+    mesh,
+    color,
     mass,
-    halfExtents: size.clone(),
-    centre: centre.applyMatrix4(frame).clone(),
+    halfExtents,
     quaternion,
-    parts: pieceParts.map(({ mesh, color, matrix }) => ({ mesh, color, matrix: toFrame.clone().multiply(matrix) })),
+    centre: middle.clone().applyQuaternion(quaternion).add(position),
+    drawn: new THREE.Matrix4().makeTranslation(-middle.x, -middle.y, -middle.z).scale(scale),
     spare: [],
   };
 }
 
 function createPieces(models, bounds) {
   const pieces = {};
-  for (const [type, { partsPerPiece, mass }] of Object.entries(LOOSE_PIECES)) {
-    pieces[type] = models[type].map((model) => {
-      const count = Math.min(partsPerPiece, model.length);
-      return Array.from({ length: Math.ceil(model.length / count) }, (_, i) =>
-        createPiece(model.slice(i * count, (i + 1) * count), bounds, mass),
-      );
-    });
+  for (const [type, mass] of Object.entries(LOOSE_MASS)) {
+    pieces[type] = models[type].map((model) => model.map((part) => createPiece(part, bounds, mass)));
   }
   return pieces;
 }
@@ -82,7 +70,6 @@ export function createLooseProps(track, parts, models) {
   const quaternion = new THREE.Quaternion();
   const scale = new THREE.Vector3();
   const matrix = new THREE.Matrix4();
-  const partMatrix = new THREE.Matrix4();
   const axisY = new Vec3(0, 1, 0);
 
   const bumper = new Body({
@@ -135,12 +122,14 @@ export function createLooseProps(track, parts, models) {
     const rightZ = -Math.sin(yaw);
     const offset = (body.position.x - player.position.x) * rightX + (body.position.z - player.position.z) * rightZ;
     const sideways = offset * LOOSE.spread + (Math.random() - 0.5) * 2 * LOOSE.spread;
-    body.velocity.set(rightZ * forward + rightX * sideways, between(LOOSE.up), -rightX * forward + rightZ * sideways);
-    body.angularVelocity.set(
-      (Math.random() - 0.5) * LOOSE.spin,
-      (Math.random() - 0.5) * LOOSE.spin,
-      (Math.random() - 0.5) * LOOSE.spin,
+    const lightness = LOOSE.lightMass / (LOOSE.lightMass + body.mass);
+    const spin = LOOSE.spin * lightness;
+    body.velocity.set(
+      rightZ * forward + rightX * sideways,
+      between(LOOSE.up) * lightness,
+      -rightX * forward + rightZ * sideways,
     );
+    body.angularVelocity.set((Math.random() - 0.5) * spin, (Math.random() - 0.5) * spin, (Math.random() - 0.5) * spin);
   };
 
   const createSolid = (type) => {
@@ -198,9 +187,7 @@ export function createLooseProps(track, parts, models) {
       quaternion.copy(body.interpolatedQuaternion),
       scale,
     );
-    for (const part of piece.parts) {
-      parts.add(part.mesh, partMatrix.multiplyMatrices(matrix, part.matrix), part.color);
-    }
+    parts.add(piece.mesh, matrix.multiply(piece.drawn), piece.color);
   };
 
   return {
