@@ -44,3 +44,17 @@ export const RULES = {
   slowMotionScale: 0.25,
   slowMotionSeconds: 1.5,
 };
+
+export const CHASE_CAMERA = {
+  distance: [6.5, 8],
+  height: 2.4,
+  lookAhead: 4,
+  lookHeight: 1.2,
+  fov: [58, 72],
+  fovKmh: [40, 220],
+  boostPunch: 5,
+  stiffness: { lateral: 12, height: 9, distance: 6, lookAt: 14, fov: 4, pull: 8 },
+  shake: { position: [0.03, 0.12], degrees: [0.4, 1.5], decay: 8, frequency: 14 },
+  tunnel: { halfWidth: 8.4, ceiling: 5.9 },
+  street: { halfWidth: 15, ceiling: 40 },
+};
