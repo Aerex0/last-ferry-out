@@ -1,26 +1,26 @@
 import { createElement, onChange, textBinding } from './dom.js';
 import { litTicks, toKmh } from './format.js';
 
-const TICKS = 32;
-const REDLINE_TICKS = 6;
+const TICKS = 22;
+const REDLINE_TICKS = 5;
 
 const tick = (i) =>
   `<i class="${i >= TICKS - REDLINE_TICKS ? 'red' : ''}" style="--h: ${0.4 + 0.6 * (i / (TICKS - 1)) ** 1.7}"></i>`;
 
 const MARKUP = `
   <section class="speedometer">
-    <div class="readout">
-      <div class="gear"><span class="label">Gear</span><b></b></div>
-      <div class="speed"><b></b><span class="label">km/h</span></div>
-    </div>
     <div class="ticks">${Array.from({ length: TICKS }, (_, i) => tick(i)).join('')}</div>
-    <div class="boost"><div class="boost-track"><div class="boost-fill"></div></div><span class="label">Boost</span></div>
+    <div class="readout">
+      <div class="speed"><b></b><span class="label">km/h</span></div>
+      <div class="gear" aria-label="Gear"><b></b></div>
+    </div>
+    <div class="boost-meter"><span class="label">Boost</span><div class="boost-track"><div class="boost-fill"></div></div></div>
   </section>`;
 
 export function createSpeedometer() {
   const element = createElement(MARKUP);
   const ticks = [...element.querySelectorAll('.ticks i')];
-  const boost = element.querySelector('.boost');
+  const boost = element.querySelector('.boost-meter');
   const boostFill = element.querySelector('.boost-fill');
 
   let lit = 0;
@@ -35,12 +35,12 @@ export function createSpeedometer() {
 
   return {
     element,
-    update(player) {
-      setTicks(litTicks(player.rpm, TICKS));
-      setSpeed(toKmh(player.speed));
-      setGear(player.gear);
-      setBoost(Math.round(player.boost * 100));
-      setBoosting(player.boosting);
+    update(view) {
+      setTicks(litTicks(view.rpm, TICKS));
+      setSpeed(toKmh(view.speed));
+      setGear(view.gear);
+      setBoost(Math.round(view.boost * 100));
+      setBoosting(view.boosting);
     },
   };
 }
