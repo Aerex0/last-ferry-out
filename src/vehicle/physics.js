@@ -2,9 +2,10 @@ import { CAR, HANDLING, laneCenter } from '../config.js';
 import { clamp, damp, lerp } from '../core/math.js';
 import { waterDepthAt } from '../world/route.js';
 import { coastDeceleration, engineAcceleration, updateBoost, updateGearbox } from './powertrain.js';
+import { roadHeight } from './roadSurface.js';
 import { targetLateralSpeed, targetSteerAngle, targetYawRate } from './steering.js';
 import { createTrackProjection, wrapAngle } from './trackProjection.js';
-import { createVehicleBody } from './vehicleBody.js';
+import { WHEEL_PLACES, createVehicleBody } from './vehicleBody.js';
 
 const { chassis: CHASSIS, grip: GRIP, brakes: BRAKES, slide: SLIDE, air: AIR, impact: IMPACT } = HANDLING;
 const { edge: EDGE, edgeScrub: SCRUB, steering: STEERING } = HANDLING;
@@ -12,6 +13,8 @@ const SPLASH_DEPTH = 0.02;
 const RISING_SPEED = 2;
 const MIN_AIR_TIME = 0.12;
 const LATERAL_GAIN = 8;
+const LAUNCH_PITCH = 0.5;
+const HARD_INPUT_SLIP = 0.75;
 
 const startState = () => ({
   s: 0,
@@ -51,6 +54,7 @@ export function createPlayer() {
       placed: false,
       boostLock: 0,
       airTime: 0,
+      shiftTime: 0,
       grip: 1,
       steerAngle: 0,
     },
@@ -62,7 +66,7 @@ export const resetPlayer = (player, track) => placePlayer(player, track);
 /** Puts the car on its wheels at any state, e.g. { s, x, speed }. */
 export function placePlayer(player, track, state = {}) {
   Object.assign(player, startState(), state);
-  Object.assign(player.sim, { boostLock: 0, airTime: 0, grip: 1, steerAngle: 0 });
+  Object.assign(player.sim, { boostLock: 0, airTime: 0, shiftTime: 0, grip: 1, steerAngle: 0 });
   enterWorld(player, track);
 }
 
@@ -89,12 +93,15 @@ export function applyImpact(player, { heavy, side, bite = 1 }) {
   } else {
     setRoadVelocity(sim, forward, player.lateralSpeed + away * IMPACT.lightDeflection);
   }
-  velocity.y = Math.max(0, velocity.y);
+  const weight = heavy ? 'heavy' : 'light';
+  velocity.y = Math.max(0, velocity.y) + IMPACT.hop[weight];
+  sim.body.tip(-IMPACT.tip[weight], away * IMPACT.tip[weight]);
   readMotion(player);
 }
 
 export function launch(player, verticalSpeed) {
   player.sim.body.velocity.y = verticalSpeed;
+  player.sim.body.tip(LAUNCH_PITCH, 0);
   player.verticalSpeed = verticalSpeed;
   player.grounded = false;
 }
@@ -106,6 +113,7 @@ function enterWorld(player, track) {
   sim.body.place(player.position.x, player.position.z, yaw + player.yaw, player.speed);
   sim.placed = true;
   sim.road.project(track, player.position.x, player.position.z, player.s);
+  followRoad(player);
   readPose(player, HANDLING.substep);
 }
 
@@ -114,12 +122,13 @@ function integrate(player, controls, dt, track, events) {
   player.stun = Math.max(0, player.stun - dt);
   sim.boostLock = Math.max(0, sim.boostLock - dt);
   smoothInputs(player, controls, dt);
-  updateSlide(player, controls, dt);
+  updateGrip(player, controls, dt);
   updateBoost(player, controls, sim.boostLock > 0, dt, events);
   drive(player, controls, dt);
   steer(player, controls, dt);
 
   const fallSpeed = -sim.body.velocity.y;
+  followRoad(player);
   sim.body.step(dt);
   sim.road.project(track, sim.body.position.x, sim.body.position.z, player.s);
   keepOnRoad(player, controls, dt);
@@ -137,7 +146,7 @@ function smoothInputs(player, controls, dt) {
   player.brake = damp(player.brake, controls.brake, 10, dt);
 }
 
-function updateSlide(player, controls, dt) {
+function updateGrip(player, controls, dt) {
   const { sim } = player;
   player.drifting =
     Boolean(controls.handbrake) &&
@@ -145,10 +154,19 @@ function updateSlide(player, controls, dt) {
     player.stun === 0 &&
     player.speed > SLIDE.minSpeed &&
     Math.abs(controls.steer) > STEERING.deadzone;
+  const flicked = Math.abs(controls.steer - player.steer) > STEERING.flick && player.speed > SLIDE.minSpeed;
   if (player.drifting) sim.grip = 0;
   else if (player.stun === 0) sim.grip = damp(sim.grip, 1, GRIP.recovery, dt);
-  sim.body.setGrip(lerp(GRIP.slideFront, GRIP.front, sim.grip), lerp(GRIP.slideRear, GRIP.rear, sim.grip));
+  if (flicked) sim.grip = Math.min(sim.grip, GRIP.hardInput);
+  const banking = bendAcceleration(player) / HANDLING.gravity;
+  sim.body.setGrip(
+    lerp(GRIP.slideFront, GRIP.front, sim.grip) + banking,
+    lerp(GRIP.slideRear, GRIP.rear, sim.grip) + banking,
+  );
 }
+
+/** What the road's own bend asks of the tyres. It is granted on top, so dodging feels the same in every bend. */
+const bendAcceleration = ({ speed, sim }) => Math.abs(sim.road.curvature) * speed ** 2;
 
 function drive(player, controls, dt) {
   const { body, road } = player.sim;
@@ -177,6 +195,13 @@ function steer(player, controls, dt) {
   body.angularVelocity.y = damp(body.angularVelocity.y, yawRate, response, dt);
   if (player.drifting) pushSideways(player, lateralSpeed, SLIDE.force);
   else if (!player.grounded) pushSideways(player, lateralSpeed, AIR.force);
+}
+
+function followRoad({ s, speed, sim }) {
+  for (let i = 0; i < WHEEL_PLACES.length; i++) {
+    const { z, side } = WHEEL_PLACES[i];
+    sim.body.setRoadHeight(i, roadHeight(s - z, side, speed));
+  }
 }
 
 /** Holds a sideways speed with a limited force where the tyres cannot do it. */
@@ -242,9 +267,9 @@ function readPose(player, dt) {
   let lowest = Infinity;
   for (let i = 0; i < player.wheels.length; i++) {
     body.getWheel(i, dt, forwardSpeed, player.wheels[i]);
-    lowest = Math.min(lowest, player.wheels[i].height);
+    lowest = Math.min(lowest, body.wheelLift(i));
   }
-  player.y = Math.max(0, lowest - CAR.wheelRadius);
+  player.y = lowest;
 }
 
 function updateContact(player, fallSpeed, dt, events) {
@@ -271,8 +296,9 @@ function updateSlip(player, dt) {
   if (player.grounded) {
     const travel = -Math.atan2(player.lateralSpeed, Math.max(player.speed, 5));
     slip = clamp((Math.abs(player.yaw - travel) - 0.14) * 4, 0, 1);
+    slip = Math.max(slip, (1 - player.sim.grip) * HARD_INPUT_SLIP);
     if (player.brake > 0.5 && player.speed > 30) slip = Math.max(slip, 0.45);
-    if (player.throttle > 0.5 && player.speed > 1 && player.speed < 12) slip = Math.max(slip, 0.5);
+    if (player.throttle > 0.5 && player.speed > 1 && player.speed < 14) slip = Math.max(slip, 0.5);
     if (player.drifting) slip = Math.max(slip, 0.7);
     slip = Math.max(slip, Math.min(1, player.stun * 2));
   }
