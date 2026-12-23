@@ -6,6 +6,7 @@ ferry terminal before the dust front, or the clock, catches you.
 ## Run
 
 ```
+npm run play  # opens the game in its own window on the fastest GPU (Linux)
 npm start     # serves the folder on http://localhost:8080
 npm test      # unit tests for the logic that needs no browser
 ```
