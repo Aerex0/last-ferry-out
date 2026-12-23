@@ -12,8 +12,8 @@ export const CAR = {
   width: 2.05,
   height: 1.15,
   wheelRadius: 0.35,
-  cruiseSpeed: 78,
-  boostSpeed: 98,
+  cruiseSpeed: 64,
+  boostSpeed: 72,
   gears: 7,
 };
 
