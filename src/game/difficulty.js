@@ -1,30 +1,21 @@
-import { clamp, lerp, smoothstep } from '../core/math.js';
 import { RULES } from '../config.js';
+import { clamp, lerp, smoothstep } from '../core/math.js';
+import { LAP_LENGTH, LEGS } from '../world/route.js';
 
-const FULL_DIFFICULTY_TIME = 300;
-const FULL_DIFFICULTY_DISTANCE = 18000;
-const WAVE_SPEED = [54, 71];
-const WAVE_RAMP_SECONDS = 7;
-const CHECKPOINT_PACE = [65, 73];
-const RUBBER_BAND_GAP = 105;
-const RUBBER_BAND_GAIN = 0.4;
-const CLOSE_GAP = 60;
-const CLOSE_EASING = 0.9;
+/** 0..1, a function of the distance covered only, so every run ramps the same way. */
+export const difficultyAt = (distance) => clamp(distance / (LAP_LENGTH * RULES.difficultyLaps), 0, 1);
 
-export const WAVE_MAX_GAP = 260;
+const paceAt = (difficulty) => lerp(RULES.checkpointPace[0], RULES.checkpointPace[1], difficulty);
 
-export const difficultyAt = (time, distance) =>
-  clamp(0.5 * (time / FULL_DIFFICULTY_TIME) + 0.5 * (distance / FULL_DIFFICULTY_DISTANCE), 0, 1);
+export const startTimer = () => Math.ceil(LEGS[0].length / paceAt(0)) + RULES.startSlackSeconds;
 
-/** Seconds granted for a leg of the given length; the pace expected of the driver rises with difficulty. */
-export const checkpointBonus = (legLength, difficulty) =>
-  Math.ceil(legLength / lerp(CHECKPOINT_PACE[0], CHECKPOINT_PACE[1], difficulty));
+export const checkpointBonus = (legLength, difficulty) => Math.ceil(legLength / paceAt(difficulty));
 
 export function waveSpeed(gap, difficulty, lapTime) {
-  let speed = lerp(WAVE_SPEED[0], WAVE_SPEED[1], difficulty);
-  speed *= lerp(0.5, 1, smoothstep(0, WAVE_RAMP_SECONDS, lapTime));
-  if (gap > RUBBER_BAND_GAP) return speed + (gap - RUBBER_BAND_GAP) * RUBBER_BAND_GAIN;
-  return gap < CLOSE_GAP ? speed * CLOSE_EASING : speed;
+  const launch = lerp(0.5, 1, smoothstep(0, RULES.launchSeconds, lapTime));
+  const speed = lerp(RULES.waveSpeed[0], RULES.waveSpeed[1], difficulty) * launch;
+  const easing = gap < RULES.closeGap ? RULES.closeEasing : 1;
+  return speed * easing + Math.max(0, gap - RULES.surgeGap) * RULES.surgeGain;
 }
 
 export const waveProximity = (gap) => clamp(1 - gap / RULES.wavePanicGap, 0, 1);
