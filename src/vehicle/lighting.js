@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { merge } from './geometry.js';
 
-const SPOT_INTENSITY = 90;
+const SPOT_INTENSITY = 25;
 const CONE_LENGTH = 14;
-const GLOW = { width: 2.6, length: 3.4, start: 1.75 };
+const REFLECTION = { width: 2.8, length: 3.6, start: 1.75, shutter: 1 / 50 };
 const ALL_LIT = [1, 1];
 
 function radialTexture(shape) {
@@ -32,15 +32,57 @@ function groundDecal(width, length, texture, options) {
 
 const softBox = (u, v) => Math.max(0, 1 - Math.hypot(Math.max(0, Math.abs(u) - 0.45) / 0.55, Math.max(0, Math.abs(v) - 0.6) / 0.4));
 
-/** Streaks of the two tail lamps on wet asphalt, starting under the bumper and drawn towards the chase camera. */
-const lampReflection = (u, v) => {
-  const away = (1 - v) / 2;
-  const width = 0.24 + away * 0.12;
-  const offset = 0.5 * (1 - away * 0.75);
-  const lamp = (centre) => Math.exp(-(((u - centre) / width) ** 2));
-  const fade = Math.min(1, away * 7) * (1 - away) ** 2.2;
-  return Math.min(1, lamp(-offset) + lamp(offset)) * fade * Math.min(1, (1 - Math.abs(u)) * 5);
-};
+const REFLECTION_VERTEX = /* glsl */ `
+  varying vec2 vPlace;
+  varying vec2 vRoad;
+  void main() {
+    vPlace = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y);
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vRoad = world.xz;
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`;
+/** The two tail lamps in wet asphalt: smears drawn towards the eye, broken up by the grain that rushes past. */
+const REFLECTION_FRAGMENT = /* glsl */ `
+  uniform sampler2D noise;
+  uniform vec2 travel;
+  uniform float strength;
+  varying vec2 vPlace;
+  varying vec2 vRoad;
+
+  float lamp(float centre, float width) {
+    float off = (vPlace.x - centre) / width;
+    return exp(-off * off);
+  }
+
+  void main() {
+    float away = vPlace.y;
+    float offset = 0.5 - 0.3 * away;
+    float width = 0.13 + 0.16 * away;
+    float smear = lamp(-offset, width) + lamp(offset, width) + 0.12;
+    float fade = min(1.0, away * 6.0) * pow(1.0 - away, 1.8) * min(1.0, (1.0 - abs(vPlace.x)) * 4.0);
+    float grain = 0.0;
+    for (int i = 0; i < 6; i++) grain += texture2D(noise, (vRoad + travel * float(i) / 6.0) * vec2(1.1, 1.1)).r / 6.0;
+    float wet = smoothstep(0.36, 0.66, grain);
+    gl_FragColor = vec4(1.0, 0.03, 0.02, smear * fade * (0.35 + 0.9 * wet) * strength);
+  }
+`;
+
+function lampReflections(noise) {
+  const { width, length, start } = REFLECTION;
+  const material = new THREE.ShaderMaterial({
+    uniforms: { noise: { value: noise }, travel: { value: new THREE.Vector2() }, strength: { value: 0 } },
+    vertexShader: REFLECTION_VERTEX,
+    fragmentShader: REFLECTION_FRAGMENT,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, length).rotateX(-Math.PI / 2), material);
+  mesh.position.set(0, 0.025, start + length / 2);
+  mesh.renderOrder = 1;
+  return mesh;
+}
 
 const CONE_VERTEX = /* glsl */ `
   attribute float fade;
@@ -62,8 +104,7 @@ const CONE_FRAGMENT = /* glsl */ `
   varying vec3 vToEye;
   void main() {
     float facing = abs(dot(normalize(vNormal), normalize(vToEye)));
-    float alpha = strength * vFade * vFade * facing * facing;
-    gl_FragColor = vec4(vec3(0.74, 0.84, 1.0) * alpha, 1.0);
+    gl_FragColor = vec4(0.74, 0.84, 1.0, strength * vFade * vFade * facing * facing);
   }
 `;
 
@@ -90,7 +131,7 @@ function lightCones() {
 }
 
 /** Headlights, tail light spill and contact shadow, all in car space. */
-export function createCarLighting() {
+export function createCarLighting({ particles }) {
   const object = new THREE.Group();
   const spots = [-0.72, 0.72].map((x) => {
     const spot = new THREE.SpotLight(0xdbe9ff, 0, 75, 0.42, 0.55, 1.1);
@@ -105,14 +146,11 @@ export function createCarLighting() {
   rear.position.set(0, -0.35, 2.75);
 
   const cones = lightCones();
-  const glow = groundDecal(GLOW.width, GLOW.length, radialTexture(lampReflection), {
-    color: 0xff0610,
-    blending: THREE.AdditiveBlending,
-  });
-  glow.position.set(0, 0.025, GLOW.start + GLOW.length / 2);
+  const reflections = lampReflections(particles.noise);
+  const { travel, strength } = reflections.material.uniforms;
   const shadow = groundDecal(2.5, 5.2, radialTexture(softBox), { color: 0x000000 });
   shadow.position.y = 0.015;
-  object.add(rear, cones, glow, shadow);
+  object.add(rear, cones, reflections, shadow);
 
   /** lampLevels: level of the left and right lamp, 0..1. */
   const update = (player, atmosphere, lampLevels = ALL_LIT) => {
@@ -124,7 +162,9 @@ export function createCarLighting() {
 
     const shine = (1 + player.brake * 1.8) * wetness * wetness;
     rear.intensity = 0.3 + 1.1 * shine;
-    glow.material.opacity = Math.min(1, 0.34 * shine) * Math.max(0, 1 - player.y);
+    strength.value = 0.2 * shine * Math.max(0, 1 - player.y);
+    const blur = player.speed * REFLECTION.shutter;
+    travel.value.set(Math.sin(object.parent.rotation.y) * blur, Math.cos(object.parent.rotation.y) * blur);
     shadow.material.opacity = 0.75 * Math.max(0, 1 - player.y * 0.45);
   };
 
