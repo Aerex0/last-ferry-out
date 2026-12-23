@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#07090c">
+  <title>Collapse Run</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700&family=Saira+Extra+Condensed:ital,wght@1,800&display=swap">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:,">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="overlay"></div>
+  <div id="loading" role="status">
+    <strong>Collapse Run</strong>
+    <span>Loading the city</span>
+  </div>
+  <script>
+    const showFailure = (message) => {
+      const root = document.documentElement;
+      if (root.classList.contains('ready')) return;
+      root.classList.add('failed');
+      document.querySelector('#loading span').textContent = message;
+    };
+    if (!document.createElement('canvas').getContext('webgl2')) {
+      showFailure('This game needs WebGL2. Turn on hardware acceleration or try an up-to-date browser.');
+    }
+    window.addEventListener('error', () => showFailure('The game could not start. Reload the page to try again.'));
+  </script>
+  <script type="module" src="src/main.js" onerror="showFailure('The game could not load. Check your connection and reload.')"></script>
+</body>
+</html>
