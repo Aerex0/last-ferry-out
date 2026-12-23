@@ -1,149 +1,97 @@
-import { CHASE_CAMERA } from '../config.js';
+import { CAR, CHASE_CAMERA } from '../config.js';
 import { clamp, damp, lerp, smoothstep } from '../core/math.js';
 import { zoneAt } from '../world/route.js';
+import { createFollowRig } from './followRig.js';
 import { createShake } from './shake.js';
+import { blendShots, caughtShot, createShot, lookBackShot, titleShot } from './shots.js';
 import { createSpring } from './spring.js';
 
-const LOOK_BACK = { distance: 5.6, height: 2.2, ahead: -24, lookHeight: 1.4 };
-const ORBIT = { angle: 0.62, sway: 0.3, distance: 5.4, height: 0.95, lookHeight: 0.55, fov: 44 };
-const CAUGHT = { ahead: 13, side: 5, height: 1.6, rise: 2.6, drift: 3, lookBehind: 8, lookHeight: 3, fov: 62 };
-const LOW_SPEED_LOOK = 6;
-const TELEPORT = 20;
 const PORTRAIT = { distance: 0.5, fov: 18 };
+const HARDEST_LANDING = 7;
+const DEBRIS_REACH = 90;
+const ORBIT_FADE = 2.4;
+const RADIANS = Math.PI / 180;
 
 export function createChaseCamera({ camera, track, events }) {
-  const { distance, height, lookAhead, lookHeight, fov, fovKmh, boostPunch, stiffness } = CHASE_CAMERA;
-  const rig = {
-    x: createSpring(stiffness.lateral),
-    height: createSpring(stiffness.height, height),
-    back: createSpring(stiffness.distance, distance[0]),
-    lookX: createSpring(stiffness.lookAt),
-    lookY: createSpring(stiffness.lookAt, lookHeight),
-    fov: createSpring(stiffness.fov, fov[0]),
-    punch: createSpring(stiffness.pull),
-    wall: createSpring(stiffness.pull, 1),
-  };
+  const rig = createFollowRig(track);
   const shake = createShake();
+  const wall = createSpring(CHASE_CAMERA.stiffness.wall, 1);
+  const blended = createShot();
+  const other = createShot();
   const position = { x: 0, y: 0, z: 0 };
   const target = { x: 0, y: 0, z: 0 };
-  const eye = { s: 0, x: 0, y: 0 };
-  const look = { s: 0, x: 0, y: 0 };
-  let lastS = Infinity;
   let time = 0;
   let orbit = 1;
   let caughtTime = 0;
-  let side = 1;
+  let openSide = 1;
+  let carX = 0;
 
-  events.on('impact', ({ heavy }) => shake.hit(heavy ? 1 : 0.35));
-  events.on('land', ({ force }) => shake.hit(clamp(force / 22, 0, 0.7)));
-  events.on('debrisLand', ({ size = 1, distance: metres }) => {
-    shake.hit(clamp(1 - metres / 50, 0, 1) * clamp(size * 0.2, 0.08, 0.5));
+  events.on('impact', ({ heavy, strength = 1, x = 0 }) => {
+    const side = Math.sign(x - carX) || 1;
+    shake.hit(heavy ? 0.55 + 0.45 * strength : 0.3, side);
+    if (heavy) rig.crash(strength, side);
+  });
+  events.on('land', ({ force }) => shake.hit(clamp(force / HARDEST_LANDING, 0, 1) * 0.8));
+  events.on('debrisLand', ({ size = 1, distance }) => {
+    const nearness = clamp(1 - distance / DEBRIS_REACH, 0, 1);
+    shake.hit(nearness ** 2 * clamp(size * 0.35, 0.1, 0.8));
   });
 
-  const snap = (view) => {
-    rig.x.snap(view.x);
-    rig.height.snap(view.y + height);
-    rig.back.snap(distance[0]);
-    rig.lookX.snap(view.x);
-    rig.lookY.snap(view.y + lookHeight);
-    rig.wall.snap(1);
+  const chooseShot = (dt, view, run, input) => {
+    const title = run.phase === 'title';
+    const caught = run.phase === 'over' && run.outcome === 'caught';
+    orbit = damp(orbit, title ? 1 : 0, ORBIT_FADE, dt);
+    caughtTime = caught ? caughtTime + dt : 0;
+    if (!caught) openSide = view.x > 0 ? -1 : 1;
+
+    const follow = rig.update(dt, view);
+    if (caught) return caughtShot(other, view, caughtTime, openSide);
+    if (input.lookBack && !title) return lookBackShot(other, view);
+    if (orbit < 0.001) return follow;
+    return blendShots(blended, follow, titleShot(other, view, time, camera.aspect), orbit);
   };
 
-  const chase = (dt, view, portrait) => {
-    const pace = smoothstep(0, fovKmh[1] / 3.6, view.speed);
-    const slow = 1 - smoothstep(8, 40, view.speed);
-    const back = lerp(distance[0], distance[1], pace) * (1 + portrait * PORTRAIT.distance);
-    eye.s = view.s - rig.back.update(back, dt);
-    eye.x = rig.x.update(view.x, dt);
-    eye.y = rig.height.update(view.y + height, dt);
-    look.s = view.s + lookAhead;
-    look.x = rig.lookX.update(view.x - Math.sin(view.yaw) * LOW_SPEED_LOOK * slow, dt);
-    look.y = rig.lookY.update(view.y + lookHeight, dt);
+  /** Portrait screens are narrow, so the camera steps back and widens. */
+  const fitPortrait = (shot, view) => {
+    const portrait = clamp(1 - camera.aspect, 0, 1);
+    shot.eye.s += (shot.eye.s - view.s) * portrait * PORTRAIT.distance;
+    shot.fov += portrait * PORTRAIT.fov;
   };
 
-  const lookBack = (view) => {
-    eye.s = view.s + LOOK_BACK.distance;
-    eye.x = view.x;
-    eye.y = view.y + LOOK_BACK.height;
-    look.s = view.s + LOOK_BACK.ahead;
-    look.x = view.x;
-    look.y = LOOK_BACK.lookHeight;
-  };
-
-  const titleOrbit = (view) => {
-    const angle = orbit * (ORBIT.angle + ORBIT.sway * Math.sin(time * 0.17));
-    const radius = lerp(view.s - eye.s, ORBIT.distance, orbit);
-    eye.s = view.s - Math.cos(angle) * radius;
-    eye.x = lerp(eye.x, view.x, orbit) + Math.sin(angle) * radius;
-    eye.y = lerp(eye.y, ORBIT.height, orbit);
-    look.s = lerp(look.s, view.s, orbit);
-    look.y = lerp(look.y, ORBIT.lookHeight, orbit);
-  };
-
-  const caughtShot = (view) => {
-    const progress = smoothstep(0, 0.5, caughtTime);
-    eye.s = view.s + CAUGHT.ahead + progress * CAUGHT.drift;
-    eye.x = view.x + side * CAUGHT.side * (1 - 0.5 * progress);
-    eye.y = CAUGHT.height + progress * CAUGHT.rise;
-    look.s = view.s - CAUGHT.lookBehind;
-    look.x = view.x;
-    look.y = CAUGHT.lookHeight;
-  };
-
-  const keepInside = (dt, view) => {
+  const keepInside = (dt, { eye }, view) => {
     const corridor = zoneAt(eye.s) === 'tunnel' ? CHASE_CAMERA.tunnel : CHASE_CAMERA.street;
     const reach = Math.abs(eye.x) > corridor.halfWidth ? corridor.halfWidth / Math.abs(eye.x) : 1;
-    const pull = rig.wall.update(reach, dt);
+    const pull = wall.update(reach, dt);
     eye.s = lerp(view.s, eye.s, pull);
     eye.x = clamp(eye.x * pull, -corridor.halfWidth, corridor.halfWidth);
     eye.y = Math.min(eye.y, corridor.ceiling);
   };
 
-  const fieldOfView = (dt, view, caught, portrait) => {
-    const speedFov = lerp(fov[0], fov[1], smoothstep(fovKmh[0], fovKmh[1], view.speed * 3.6));
-    const wide = rig.fov.update(speedFov, dt) + rig.punch.update(view.boosting ? boostPunch : 0, dt);
-    if (caught) return CAUGHT.fov + portrait * PORTRAIT.fov;
-    return lerp(wide, ORBIT.fov, orbit) + portrait * PORTRAIT.fov;
-  };
-
-  const apply = (offset, degrees) => {
+  const apply = ({ eye, look, fov, roll, aside }, offset) => {
     track.toWorld(eye.s, eye.x, eye.y, position);
     track.toWorld(look.s, look.x, look.y, target);
     camera.position.set(position.x, position.y, position.z);
     camera.lookAt(target.x, target.y, target.z);
+    camera.rotateY(aside);
     camera.translateX(offset.x);
     camera.translateY(offset.y);
-    camera.rotateZ(offset.roll);
-    if (Math.abs(camera.fov - degrees) > 0.01) {
-      camera.fov = degrees;
+    camera.rotateX(offset.pitch);
+    camera.rotateZ(offset.roll - roll * RADIANS);
+    if (Math.abs(camera.fov - fov) > 0.01) {
+      camera.fov = fov;
       camera.updateProjectionMatrix();
     }
   };
 
   return {
     update(dt, view, run, input) {
-      const title = run.phase === 'title';
-      const caught = run.phase === 'over' && run.outcome === 'caught';
-      const portrait = clamp(1 - camera.aspect, 0, 1);
       time += dt;
-      orbit = damp(orbit, title ? 1 : 0, 2.4, dt);
-      if (Math.abs(view.s - lastS) > TELEPORT) snap(view);
-      lastS = view.s;
-      if (!caught) {
-        caughtTime = 0;
-        side = view.x > 0 ? -1 : 1;
-      } else {
-        caughtTime += dt;
-      }
-
-      chase(dt, view, portrait);
-      if (caught) caughtShot(view);
-      else if (input.lookBack && !title) lookBack(view);
-      else if (orbit > 0.001) titleOrbit(view);
-      keepInside(dt, view);
-
-      const pace = smoothstep(30, fovKmh[1] / 3.6, view.speed) * (1 - orbit);
-      apply(shake.update(dt, pace), fieldOfView(dt, view, caught, portrait));
+      carX = view.x;
+      const shot = chooseShot(dt, view, run, input);
+      fitPortrait(shot, view);
+      keepInside(dt, shot, view);
+      const pace = smoothstep(15, CAR.boostSpeed, view.speed) * (view.y > 0.05 ? 0.3 : 1) * (1 - orbit);
+      apply(shot, shake.update(dt, pace));
     },
   };
 }
