@@ -1,49 +1,45 @@
 import * as THREE from 'three';
-import { ROAD, laneCenter } from '../config.js';
+import { HANDLING, ROAD, laneCenter } from '../config.js';
 import { clamp, lerp } from '../core/math.js';
 import { waterDepthAt, zoneAt } from '../world/route.js';
 import { OBSTACLES } from './catalog.js';
-import { COLORS } from './palette.js';
 import { FIRST_ROW, keepClearMask } from './spawnPlan.js';
+import { poseLeaning } from './toppling.js';
 import { createWarnings } from './warnings.js';
 
-const GRAVITY = 25;
-const WARNING_LEAD = 1.15;
-const REACTION_TIME = 0.35;
+const GRAVITY = HANDLING.gravity;
+/** Where pieces come loose: how high, how far out to the side, and how long they crumble before letting go. */
+const OPEN = { height: [26, 33], side: 15, crumble: 0.45, types: ['chunk', 'slab', 'girder', 'glassPile', 'rubble'] };
+const TUNNEL = { height: [6.6, 6.6], side: 0, crumble: 1.3, types: ['chunk', 'rock', 'girder', 'rubble'] };
+/** Seconds the car still needs to the landing place when a piece hits the road. */
+const HEAD_START = [0.55, 1.05];
 const SLOWEST_PLANNING_SPEED = 30;
-const DROP_HEIGHT = 22;
-const TUNNEL_HEIGHT = 7;
-const BOUNCE = 0.16;
-const INTERVAL = [3.2, 1.1];
-const SIDE_INTERVAL = [0.45, 0.18];
-const OPEN_TYPES = ['chunk', 'slab', 'girder', 'glassPile', 'rubble'];
-const TUNNEL_TYPES = ['chunk', 'rock', 'girder', 'rubble'];
+const LANDING_TILT = [0.18, 0.4];
+const TURN_RATE = [0.5, 1.3];
+const SHED_INTERVAL = 0.045;
+const INTERVAL = [4.2, 1.6];
+const SIDE_INTERVAL = [0.5, 0.2];
+const SIDE_LIFE = 4;
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const between = ([from, to]) => lerp(from, to, Math.random());
 
 /**
- * Pieces breaking off buildings or the tunnel ceiling. They land ahead of the player, never on the
- * lanes that keep the planned path open, and then stay on the road as obstacles.
+ * Pieces breaking off buildings or the tunnel ceiling. They land ahead of the player, never on the lanes that keep the
+ * planned path open, and then stay on the road as obstacles.
  */
-export function createFallingDebris(ctx, { models, parts, fragments, rows, land }) {
-  const { track, particles, events, scene } = ctx;
+export function createFallingDebris(ctx, { models, parts, fragments, effects, rows, land }) {
+  const { track, events, scene } = ctx;
   const warnings = createWarnings(scene);
   const pool = Array.from({ length: 10 }, () => ({
     active: false,
     ground: new THREE.Vector3(),
-    spinAxis: new THREE.Vector3(),
-    quaternion: new THREE.Quaternion(),
-    rest: new THREE.Quaternion(),
+    source: new THREE.Vector3(),
+    axis: new THREE.Vector3(),
   }));
-  const axisY = new THREE.Vector3(0, 1, 0);
-  const still = new THREE.Vector3();
   const position = new THREE.Vector3();
-  const one = new THREE.Vector3(1, 1, 1);
   const matrix = new THREE.Matrix4();
-  const world = new THREE.Matrix4();
-  const pivot = new THREE.Matrix4();
-  const turn = new THREE.Quaternion();
-  const dustOptions = { count: 14, size: 2.8, spread: 2.6, life: 1.6 };
+  const pose = new THREE.Matrix4();
   let wait = 2;
   let sideWait = 0;
 
@@ -62,125 +58,92 @@ export function createFallingDebris(ctx, { models, parts, fragments, rows, land 
 
   const drop = (player) => {
     const piece = pool.find((candidate) => !candidate.active);
+    const from = zoneAt(player.s) === 'tunnel' ? TUNNEL : OPEN;
+    const height = between(from.height);
+    const fallTime = Math.sqrt((2 * height) / GRAVITY);
     const speed = Math.max(player.speed, SLOWEST_PLANNING_SPEED);
-    const s = player.s + speed * (WARNING_LEAD + REACTION_TIME + Math.random() * 0.3);
-    if (!piece || s < FIRST_ROW) return;
+    const s = player.s + speed * (from.crumble + fallTime + between(HEAD_START));
+    if (!piece || s < FIRST_ROW || (from === OPEN) === (zoneAt(s) === 'tunnel')) return;
     const lane = chooseLane(s, player.x);
     if (lane < 0) return;
-    const tunnel = zoneAt(s) === 'tunnel';
-    const height = tunnel ? TUNNEL_HEIGHT : DROP_HEIGHT;
-    const type = pick(tunnel ? TUNNEL_TYPES : OPEN_TYPES);
-    const angle = (Math.random() - 0.5) * 2 * OBSTACLES[type].angleJitter;
-    const speedDown = (height - 0.5 * GRAVITY * WARNING_LEAD ** 2) / WARNING_LEAD;
+    const type = pick(from.types);
+    const x = laneCenter(lane);
+    const side = x === 0 ? 1 : Math.sign(x);
+    const yaw = track.yaw(s);
     Object.assign(piece, {
       active: true,
       type,
       s,
-      x: laneCenter(lane),
-      angle,
+      x,
+      yaw,
+      angle: (Math.random() - 0.5) * 2 * OBSTACLES[type].angleJitter,
       variant: Math.floor(Math.random() * 1000),
-      y: height,
-      velocity: -Math.max(0, speedDown),
-      delay: speedDown < 0 ? WARNING_LEAD - Math.sqrt((2 * height) / GRAVITY) : 0,
-      age: 0,
-      bounced: false,
-      spin: 2 + Math.random() * 3,
+      height,
+      fallTime,
+      age: -from.crumble,
+      crumble: from.crumble,
+      tilt: between(LANDING_TILT),
+      turnRate: between(TURN_RATE),
+      shedWait: 0,
     });
-    track.toWorld(s, piece.x, waterDepthAt(s) + 0.05, piece.ground);
-    piece.rest.setFromAxisAngle(axisY, track.yaw(s) + angle);
-    piece.quaternion.random();
-    piece.spinAxis.randomDirection();
+    track.toWorld(s, x, waterDepthAt(s) + 0.05, piece.ground);
+    track.toWorld(s, from.side * side || x, height, piece.source);
+    const facing = Math.random() * Math.PI * 2;
+    piece.axis.set(Math.cos(facing), 0, Math.sin(facing));
   };
 
-  const shatter = (piece, player) => {
-    const glassy = piece.type === 'glassPile';
-    for (let i = 0; i < 16; i++) {
-      const size = 0.15 + Math.random() * 0.4;
-      const color = glassy ? COLORS.shard : COLORS.concrete;
-      const fragment = fragments.spawn(
-        glassy ? 'glass' : 'rock',
-        color,
-        size,
-        glassy ? 0.05 : size * 0.7,
-        size,
-        0.9 + Math.random() * 0.9,
-      );
-      fragment.position.copy(piece.ground).setY(0.4);
-      fragment.velocity.set((Math.random() - 0.5) * 16, 2 + Math.random() * 9, (Math.random() - 0.5) * 16);
-    }
-    particles.emit('dust', piece.ground, still, dustOptions);
-    events.emit('debrisLand', {
-      s: piece.s,
-      x: piece.x,
-      size: OBSTACLES[piece.type].halfWidth,
-      distance: Math.abs(piece.s - player.s),
-    });
-  };
-
-  const settle = (piece) => {
+  const hitRoad = (piece, player) => {
+    const { halfWidth, madeOf } = OBSTACLES[piece.type];
     piece.active = false;
-    land(piece.type, piece.s, piece.x, piece.angle, piece.variant);
+    effects.groundHit(piece.ground, halfWidth, madeOf);
+    land(piece);
+    events.emit('debrisLand', { s: piece.s, x: piece.x, size: halfWidth, distance: Math.abs(piece.s - player.s) });
   };
 
   const fall = (piece, player, dt) => {
     piece.age += dt;
-    if (piece.delay > 0) {
-      piece.delay -= dt;
-      return;
+    const time = Math.max(0, piece.age);
+    position.lerpVectors(piece.source, piece.ground, time / piece.fallTime);
+    position.y = piece.height - 0.5 * GRAVITY * time * time;
+    piece.shedWait -= dt;
+    if (piece.shedWait <= 0) {
+      piece.shedWait = SHED_INTERVAL;
+      effects.shed(position, OBSTACLES[piece.type].halfWidth);
     }
-    piece.velocity -= GRAVITY * dt;
-    piece.y += piece.velocity * dt;
-    turn.setFromAxisAngle(piece.spinAxis, piece.spin * dt);
-    piece.quaternion.premultiply(turn);
-    if (piece.bounced) piece.quaternion.slerp(piece.rest, 1 - Math.exp(-18 * dt));
-    if (piece.y > 0) return;
-    piece.y = 0;
-    if (piece.bounced) {
-      settle(piece);
-      return;
-    }
-    piece.bounced = true;
-    piece.velocity *= -BOUNCE;
-    piece.spin *= 0.3;
-    shatter(piece, player);
+    if (piece.age >= piece.fallTime) hitRoad(piece, player);
   };
 
   const draw = (piece) => {
-    const progress = clamp(piece.age / WARNING_LEAD, 0, 1);
-    if (!piece.bounced) warnings.add(piece.ground, OBSTACLES[piece.type].halfWidth * 2, progress);
-    if (piece.delay > 0) return;
-    const { halfWidth, height } = OBSTACLES[piece.type];
-    const centre = Math.min(height, halfWidth) / 2;
-    position.copy(piece.ground).setY(piece.y + centre);
-    world.compose(position, piece.quaternion, one).multiply(pivot.makeTranslation(0, -centre, 0));
-    const variants = models[piece.type];
-    for (const part of variants[piece.variant % variants.length]) {
-      parts.add(part.mesh, matrix.multiplyMatrices(world, part.matrix), part.color);
+    const { type, variant, axis, yaw, angle, age, crumble, fallTime } = piece;
+    const progress = clamp((age + crumble) / (fallTime + crumble), 0, 1);
+    warnings.add(piece.ground, yaw, OBSTACLES[type].halfWidth * 1.5, progress);
+    if (age <= 0) return;
+    const tilt = piece.tilt + piece.turnRate * (fallTime - age);
+    poseLeaning(pose, position, yaw + angle, axis, tilt, OBSTACLES[type]);
+    for (const part of models[type][variant % models[type].length]) {
+      parts.add(part.mesh, matrix.multiplyMatrices(pose, part.matrix), part.color);
     }
   };
 
+  /** Smaller stones raining down beside the road. */
   const crumbleSides = (player) => {
     const tunnel = zoneAt(player.s) === 'tunnel';
     const side = Math.random() < 0.5 ? -1 : 1;
-    const x = side * (tunnel ? 7.8 + Math.random() : 9 + Math.random() * 5);
-    const s = player.s + 20 + Math.random() * 150;
-    const height = tunnel ? TUNNEL_HEIGHT : 14 + Math.random() * 16;
-    const size = 0.3 + Math.random() * (tunnel ? 0.5 : 1.1);
+    const x = side * (tunnel ? 7.8 + Math.random() : 9.5 + Math.random() * 5);
+    const s = player.s + 30 + Math.random() * 170;
+    const height = tunnel ? TUNNEL.height[0] : 12 + Math.random() * 18;
     const glassy = Math.random() < 0.2;
-    const fragment = fragments.spawn(
-      glassy ? 'glass' : 'rock',
-      glassy ? COLORS.shard : COLORS.darkConcrete,
-      size,
-      glassy ? 0.06 : size * 0.8,
-      size,
-      3.2,
-    );
+    const length = 0.25 + Math.random() ** 2 * (tunnel ? 0.6 : 1.3);
+    const fragment = fragments.spawn(glassy ? 'shard' : pick(['stone0', 'stone1', 'stone2']), length, SIDE_LIFE);
     track.toWorld(s, x, height, fragment.position);
-    fragment.velocity.set((Math.random() - 0.5) * 3, -2, (Math.random() - 0.5) * 3);
-    fragment.puff = true;
+    fragment.velocity.set((Math.random() - 0.5) * 2, -1, (Math.random() - 0.5) * 2);
+    fragment.puff = !glassy;
   };
 
   return {
+    /** Everything that can fall; an active piece is on its way down to { s, x }. */
+    pieces: pool,
+
     update(dt, player, run) {
       if (run.phase === 'running') {
         wait -= dt;
