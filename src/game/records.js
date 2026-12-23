@@ -1,4 +1,4 @@
-const KEY = 'collapse-run.records';
+const KEY = 'last-ferry-out.records';
 
 export function loadRecords() {
   const records = { bestTime: null, bestDistance: 0 };
