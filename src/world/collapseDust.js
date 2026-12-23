@@ -22,13 +22,14 @@ export function createCollapseDust({ track, particles }, buildings) {
     particles.emit('chunk', position, velocity, chunk);
   };
 
-  const burstNext = (waveS) => {
+  const burstNext = (waveS, playerS) => {
     let seen = 0;
     for (const { count, data } of buildings) {
       for (let i = 0; i < count; i++) {
-        const s = data[i * 3];
-        if (!isBreaking(s, waveS) || seen++ !== turn) continue;
-        burst(s, data[i * 3 + 1], data[i * 3 + 2]);
+        const s = data[i * 4];
+        const early = data[i * 4 + 3] && s > playerS + 70 && s < playerS + 250;
+        if (!(early || isBreaking(s, waveS)) || seen++ !== turn) continue;
+        burst(s, data[i * 4 + 1], data[i * 4 + 2]);
         turn++;
         return;
       }
@@ -36,11 +37,11 @@ export function createCollapseDust({ track, particles }, buildings) {
     turn = 0;
   };
 
-  const update = (dt, run) => {
+  const update = (dt, playerS, run) => {
     wait -= dt;
     if (wait > 0 || run.phase !== 'running') return;
     wait = INTERVAL;
-    burstNext(run.wave.s);
+    burstNext(run.wave.s, playerS);
   };
 
   return { update };
