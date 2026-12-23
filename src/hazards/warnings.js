@@ -1,38 +1,39 @@
 import * as THREE from 'three';
 
 const CAPACITY = 12;
+/** Drawn long like lettering painted on a road, so it still reads as a ring from a low seat. */
+const STRETCH = 6;
 
 const vertexShader = /* glsl */ `
   attribute float progress;
-  varying vec2 vUv;
+  varying vec2 vPlace;
   varying float vProgress;
   void main() {
-    vUv = uv * 2.0 - 1.0;
+    vPlace = uv * 2.0 - 1.0;
     vProgress = progress;
     gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position, 1.0);
   }
 `;
 
 const fragmentShader = /* glsl */ `
-  varying vec2 vUv;
+  varying vec2 vPlace;
   varying float vProgress;
   void main() {
-    float radius = length(vUv);
-    float shadowRadius = mix(0.3, 0.82, vProgress);
-    float shadow = (1.0 - smoothstep(shadowRadius * 0.6, shadowRadius, radius)) * mix(0.45, 0.85, vProgress);
-    float ring = smoothstep(0.76, 0.84, radius) * (1.0 - smoothstep(0.94, 1.0, radius));
-    float closing = mix(1.0, shadowRadius, vProgress);
-    ring += 0.5 * (1.0 - smoothstep(0.0, 0.05, abs(radius - closing)));
-    float pulse = 0.65 + 0.35 * sin(vProgress * vProgress * 40.0);
-    float glow = clamp(ring * pulse, 0.0, 1.0);
-    vec3 color = vec3(2.2, 0.35, 0.04) * glow;
-    gl_FragColor = vec4(color, max(glow * 0.85, shadow));
+    float radius = length(vPlace);
+    float reach = mix(0.35, 0.85, vProgress);
+    float shadow = (1.0 - smoothstep(reach * 0.4, reach, radius)) * mix(0.3, 0.8, vProgress);
+    float ring = smoothstep(0.72, 0.8, radius) * (1.0 - smoothstep(0.93, 1.0, radius));
+    float closing = mix(1.0, 0.1, vProgress);
+    ring += 0.7 * (1.0 - smoothstep(0.02, 0.09, abs(radius - closing)));
+    float pulse = 0.6 + 0.4 * sin(vProgress * vProgress * 46.0);
+    float glow = clamp(ring * pulse, 0.0, 1.0) * smoothstep(0.0, 0.15, vProgress);
+    gl_FragColor = vec4(vec3(6.0, 0.7, 0.08) * glow, max(glow * 0.9, shadow));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
 
-/** Ground markers under falling debris: a darkening shadow inside a faint red-orange ring. */
+/** Where a falling piece will hit: its growing shadow inside a closing red ring. */
 export function createWarnings(scene) {
   const geometry = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
   const progress = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY), 1);
@@ -41,6 +42,10 @@ export function createWarnings(scene) {
     vertexShader,
     fragmentShader,
     transparent: true,
+    // The ring adds its glow to the scene's alpha, which marks light sources.
+    blending: THREE.CustomBlending,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneFactor,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -4,
@@ -49,25 +54,25 @@ export function createWarnings(scene) {
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;
   mesh.count = 0;
-  mesh.visible = false;
   scene.add(mesh);
   const matrix = new THREE.Matrix4();
+  const size = new THREE.Vector3();
 
   return {
     begin() {
       mesh.count = 0;
     },
 
-    add(position, radius, value) {
-      if (mesh.count >= CAPACITY) return;
-      matrix.makeScale(radius, 1, radius).setPosition(position);
+    /** progress runs from 0 to 1 at the moment of impact. */
+    add(position, yaw, radius, value) {
+      if (mesh.count === CAPACITY) return;
+      matrix.makeRotationY(yaw).scale(size.set(radius, 1, radius * STRETCH)).setPosition(position);
       mesh.setMatrixAt(mesh.count, matrix);
       progress.setX(mesh.count, value);
       mesh.count += 1;
     },
 
     end() {
-      mesh.visible = mesh.count > 0;
       mesh.instanceMatrix.needsUpdate = true;
       progress.needsUpdate = true;
     },
