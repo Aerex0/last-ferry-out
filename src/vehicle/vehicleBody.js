@@ -3,6 +3,7 @@ import { CAR, HANDLING } from '../config.js';
 import { clamp, damp } from '../core/math.js';
 
 const { chassis: CHASSIS, suspension: SUSPENSION } = HANDLING;
+const { bumpStop: BUMP_STOP } = SUSPENSION;
 const UP = new Vec3(0, 1, 0);
 const FRONT = [0, 1];
 const REAR = [2, 3];
@@ -15,6 +16,7 @@ const RIGHTING_RESPONSE = 30;
 const RIGHTING_HEIGHT = 1.3;
 
 export const WHEELBASE = SUSPENSION.rearAxle - SUSPENSION.frontAxle;
+export const WHEEL_PLACES = [SUSPENSION.frontAxle, SUSPENSION.rearAxle].flatMap((z) => [-1, 1].map((side) => ({ z, side })));
 
 /** An endless floor at y = 0. */
 export const createGround = () => {
@@ -36,23 +38,21 @@ const createChassis = () => {
 };
 
 const addWheels = (vehicle) => {
-  for (const z of [SUSPENSION.frontAxle, SUSPENSION.rearAxle]) {
-    for (const side of [-1, 1]) {
-      vehicle.addWheel({
-        radius: CAR.wheelRadius,
-        chassisConnectionPointLocal: new Vec3(side * SUSPENSION.halfTrack, MOUNT_HEIGHT, z),
-        directionLocal: new Vec3(0, -1, 0),
-        axleLocal: new Vec3(-1, 0, 0),
-        suspensionStiffness: SUSPENSION.stiffness,
-        suspensionRestLength: SUSPENSION.restLength,
-        maxSuspensionTravel: SUSPENSION.travel,
-        dampingRelaxation: SUSPENSION.dampingRelaxation,
-        dampingCompression: SUSPENSION.dampingCompression,
-        maxSuspensionForce: SUSPENSION.maxForce,
-        rollInfluence: SUSPENSION.rollInfluence,
-        frictionSlip: HANDLING.grip.front,
-      });
-    }
+  for (const { z, side } of WHEEL_PLACES) {
+    vehicle.addWheel({
+      radius: CAR.wheelRadius,
+      chassisConnectionPointLocal: new Vec3(side * SUSPENSION.halfTrack, MOUNT_HEIGHT, z),
+      directionLocal: new Vec3(0, -1, 0),
+      axleLocal: new Vec3(-1, 0, 0),
+      suspensionStiffness: SUSPENSION.stiffness,
+      suspensionRestLength: SUSPENSION.restLength,
+      maxSuspensionTravel: SUSPENSION.travel,
+      dampingRelaxation: SUSPENSION.dampingRelaxation,
+      dampingCompression: SUSPENSION.dampingCompression,
+      maxSuspensionForce: SUSPENSION.maxForce,
+      rollInfluence: SUSPENSION.rollInfluence,
+      frictionSlip: HANDLING.grip.front,
+    });
   }
 };
 
@@ -94,6 +94,17 @@ export function createVehicleBody() {
     body.angularVelocity.x = damp(body.angularVelocity.x, direction.x * rate, response, step);
     body.angularVelocity.z = damp(body.angularVelocity.z, direction.z * rate, response, step);
     if (toppled) body.velocity.y = Math.max(body.velocity.y, RIGHTING_HEIGHT - body.position.y);
+  };
+
+  /** The end of the travel is stiff and strongly damped, so a hard landing is caught without a bounce. */
+  const applyBumpStops = () => {
+    for (const wheel of wheels) {
+      const squeezed = Math.max(0, wheel.suspensionRestLength - wheel.suspensionLength - SAG - BUMP_STOP.from);
+      const damping = 1 + squeezed * BUMP_STOP.damping;
+      wheel.suspensionStiffness = SUSPENSION.stiffness * (1 + squeezed * BUMP_STOP.stiffening);
+      wheel.dampingCompression = SUSPENSION.dampingCompression * damping;
+      wheel.dampingRelaxation = SUSPENSION.dampingRelaxation * damping;
+    }
   };
 
   return {
@@ -148,14 +159,26 @@ export function createVehicleBody() {
       for (const i of REAR) wheels[i].frictionSlip = rear;
     },
 
+    /** Metres the road under a wheel stands above level. */
+    setRoadHeight(index, height) {
+      wheels[index].suspensionRestLength = SUSPENSION.restLength + height;
+    },
+
     /** Horizontal push through the centre of mass, held for one step. */
     push(forceX, forceZ) {
       body.force.x += forceX;
       body.force.z += forceZ;
     },
 
+    /** Sets the body rocking, in rad/s: pitch lifts the nose, roll lifts the right side. */
+    tip(pitch, roll) {
+      body.quaternion.vmult(direction.set(pitch, 0, roll), direction);
+      body.angularVelocity.vadd(direction, body.angularVelocity);
+    },
+
     step(dt) {
       keepUpright(dt);
+      applyBumpStops();
       world.step(dt);
     },
 
@@ -171,12 +194,20 @@ export function createVehicleBody() {
       orientation.w = body.quaternion.w;
     },
 
-    /** Writes hub height above the ground, steering angle and spin speed (rad/s, forwards positive). */
-    getWheel(index, dt, forwardSpeed, target) {
+    /** Metres between a tyre and the road, 0 while it touches. */
+    wheelLift(index) {
       const wheel = wheels[index];
+      if (wheel.isInContact) return 0;
       body.pointToWorldFrame(wheel.chassisConnectionPointLocal, offset);
       const drop = body.quaternion.vmult(wheel.directionLocal, direction).y;
-      target.height = wheel.isInContact ? CAR.wheelRadius : offset.y + drop * wheel.suspensionLength;
+      return Math.max(0, offset.y + drop * wheel.suspensionLength - CAR.wheelRadius);
+    },
+
+    /** Writes hub height above level ground, steering angle and spin speed (rad/s, forwards positive). */
+    getWheel(index, dt, forwardSpeed, target) {
+      const wheel = wheels[index];
+      const road = wheel.suspensionRestLength - SUSPENSION.restLength;
+      target.height = CAR.wheelRadius + this.wheelLift(index) + road;
       target.steer = wheel.steering;
       target.spin = wheel.isInContact ? forwardSpeed / CAR.wheelRadius : wheel.deltaRotation / dt;
     },
