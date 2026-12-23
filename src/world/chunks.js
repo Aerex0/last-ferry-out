@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { VIEW } from '../config.js';
 import { createRandom } from '../core/math.js';
+import { detailFor } from './detailLevel.js';
 import { legAt, zoneAt } from './route.js';
 import { allKinds, SCENERY } from './scenery/index.js';
+import { addSetPieces } from './scenery/setPieces.js';
 import { firstChunk, lastChunk, nextMissingChunk, SLOT_COUNT, slotOf } from './streaming.js';
 import { ZONES } from './zones.js';
 
-const DETAIL_DISTANCE = 220;
+const DETAIL_BEHIND = 12;
 const MAX_FIRES = 6;
 const MAX_BUILDINGS = 16;
 
@@ -17,7 +19,7 @@ export function createChunks(ctx, pool, ribbons, assets) {
 
   const held = new Array(SLOT_COUNT).fill(null);
   const fires = Array.from({ length: SLOT_COUNT }, () => ({ count: 0, data: new Float32Array(MAX_FIRES * 5) }));
-  const buildings = Array.from({ length: SLOT_COUNT }, () => ({ count: 0, data: new Float32Array(MAX_BUILDINGS * 3) }));
+  const buildings = Array.from({ length: SLOT_COUNT }, () => ({ count: 0, data: new Float32Array(MAX_BUILDINGS * 4) }));
   const order = new Array(SLOT_COUNT).fill(0);
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
@@ -49,9 +51,9 @@ export function createChunks(ctx, pool, ribbons, assets) {
         track.toWorld(s, x, y + size, point);
         list.data.set([point.x, point.y, point.z, size, s], list.count++ * 5);
       },
-      building(s, x, height) {
+      building(s, x, height, early) {
         const list = buildings[slot];
-        if (list.count < MAX_BUILDINGS) list.data.set([s, x, height], list.count++ * 3);
+        if (list.count < MAX_BUILDINGS) list.data.set([s, x, height, early], list.count++ * 4);
       },
     };
   };
@@ -66,8 +68,10 @@ export function createChunks(ctx, pool, ribbons, assets) {
       chunk.from = from;
       chunk.to = to;
       chunk.length = to - from;
+      chunk.legStart = leg.start;
       chunk.legEnd = leg.end;
       SCENERY[ZONES[chunk.zone].scenery].build(chunk);
+      addSetPieces(chunk);
       if (to === leg.end) addPortal(chunk, leg);
       from = to;
     }
@@ -91,18 +95,19 @@ export function createChunks(ctx, pool, ribbons, assets) {
   };
 
   const compose = (s) => {
-    const current = Math.floor(s / VIEW.chunkLength);
     const first = firstChunk(s);
     const last = lastChunk(s);
     let count = 0;
-    let near = 0;
-    const detail = DETAIL_DISTANCE * ctx.quality.settings.sceneryDensity;
-    for (let step = 0; step < SLOT_COUNT * 2; step++) {
-      const index = current + (step % 2 ? -1 : 1) * Math.ceil(step / 2);
-      if (index < first || index > last || held[slotOf(index)] !== index) continue;
-      order[count++] = slotOf(index);
-      if (Math.abs(index * VIEW.chunkLength - s) < detail) near = count;
-    }
+    const density = ctx.quality.settings.sceneryDensity;
+    const append = (index) => {
+      if (index >= first && index <= last && held[slotOf(index)] === index) order[count++] = slotOf(index);
+    };
+    const firstNear = Math.floor((s - DETAIL_BEHIND * density) / VIEW.chunkLength);
+    const lastNear = Math.floor((s + detailFor(ctx.quality.settings).reliefAhead * density) / VIEW.chunkLength);
+    for (let index = firstNear; index <= lastNear; index++) append(index);
+    const near = count;
+    for (let index = lastNear + 1; index <= last; index++) append(index);
+    for (let index = firstNear - 1; index >= first; index--) append(index);
     pool.compose(order, count, near);
   };
 
