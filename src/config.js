@@ -17,13 +17,6 @@ export const CAR = {
   gears: 7,
 };
 
-export const RULES = {
-  maxCrashes: 3,
-  startTimer: 42,
-  startWaveGap: 160,
-  wavePanicGap: 120,
-};
-
 export const VIEW = {
   ahead: 420,
   behind: 60,
@@ -31,3 +24,23 @@ export const VIEW = {
 };
 
 export const laneCenter = (lane) => (lane - (ROAD.laneCount - 1) / 2) * ROAD.laneWidth;
+
+export const RULES = {
+  startWaveGap: 120,
+  maxWaveGap: 155,
+  wavePanicGap: 110,
+  surgeGap: 100,
+  surgeGain: 0.3,
+  closeGap: 50,
+  closeEasing: 0.9,
+  waveSpeed: [60, 63],
+  launchSeconds: 7,
+  checkpointPush: 30,
+  checkpointPace: [52, 58],
+  startSlackSeconds: 10,
+  difficultyLaps: 1.5,
+  overtakeSpeed: 40,
+  overtakeDepth: 16,
+  slowMotionScale: 0.25,
+  slowMotionSeconds: 1.5,
+};
