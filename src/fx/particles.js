@@ -1,213 +1,53 @@
 import * as THREE from 'three';
+import { createNoiseTexture } from './noiseTexture.js';
+import { createParticlePool } from './particlePool.js';
+import { SHAPES } from './particleShader.js';
 
-const CAPACITY = { alpha: 1150, additive: 350 };
+const { line: LINE, shard: SHARD, cloud: CLOUD } = SHAPES;
+const CAPACITY = { sharp: 1800, soft: 700, glow: 500 };
+const TAIL_LIGHT = 0xff1408;
+const CAMERA_CUT = 200;
 
+/** Sizes are real widths in metres; exposure is the time a moving particle is smeared over, in seconds. */
 const KINDS = {
-  smoke: { blend: 'alpha', color: 0xaeb0b4, alpha: 0.3, size: 0.5, growth: 2.6, life: 0.9, drag: 1.6, gravity: -0.8 },
-  spray: { blend: 'alpha', color: 0xdcecf8, alpha: 0.42, size: 0.4, growth: 2.4, life: 0.6, drag: 1.1, gravity: 9 },
-  dust: { blend: 'alpha', color: 0xc19a6b, alpha: 0.26, size: 0.6, growth: 2.8, life: 1, drag: 1.8, gravity: 0.4 },
-  chunk: { blend: 'alpha', color: 0x3a342f, alpha: 1, size: 0.16, growth: 0, life: 1.1, drag: 0.4, gravity: 18 },
-  sparks: { blend: 'additive', color: 0xffa030, alpha: 1, size: 0.05, growth: 0, life: 0.45, drag: 1, gravity: 14, stretch: 0.014 },
-  fire: { blend: 'additive', color: 0xff6a18, alpha: 0.7, size: 0.8, growth: 1.4, life: 0.8, drag: 0.9, gravity: -2.5 },
-  boost: { blend: 'additive', color: 0x5aa8ff, alpha: 0.85, size: 0.2, growth: 0.5, life: 0.14, drag: 0.3, gravity: 0 },
+  droplet: { pool: 'sharp', shape: LINE, color: 0xb4c0cb, alpha: 0.2, size: 0.006, life: 0.4, drag: 1.5, gravity: 9.8, exposure: 1 / 80 },
+  grit: { pool: 'sharp', shape: SHARD, color: 0x57524b, alpha: 1, size: 0.03, life: 1.3, drag: 0.3, gravity: 9.8, bounce: 0.3, exposure: 1 / 160 },
+  glass: { pool: 'sharp', shape: SHARD, color: 0xd9f2f6, alpha: 0.85, size: 0.02, life: 1.2, drag: 0.4, gravity: 9.8, bounce: 0.35, exposure: 1 / 160 },
+  chunk: { pool: 'sharp', shape: SHARD, color: 0x4a443d, alpha: 1, size: 0.16, life: 1.6, drag: 0.15, gravity: 9.8, bounce: 0.2, exposure: 1 / 200 },
+  mist: { pool: 'soft', shape: CLOUD, softness: 1.1, color: 0x98a4af, alpha: 0.24, size: 0.35, growth: 1.8, life: 0.5, drag: 2.5, gravity: 0.6, exposure: 1 / 60 },
+  smoke: { pool: 'soft', shape: CLOUD, softness: 1.2, color: 0x8b8e92, alpha: 0.3, size: 0.4, growth: 2.4, life: 1, drag: 2, gravity: -0.6, exposure: 1 / 90 },
+  fumes: { pool: 'soft', shape: CLOUD, softness: 0.7, color: 0x2b2928, alpha: 0.6, size: 0.2, growth: 2.2, life: 0.6, drag: 2, gravity: -0.8, exposure: 1 / 90 },
+  dust: { pool: 'soft', shape: CLOUD, softness: 0.95, color: 0x857a6b, alpha: 0.5, size: 0.7, growth: 1.5, life: 1.4, drag: 1.7, gravity: 0.25, exposure: 1 / 120 },
+  sparks: { pool: 'glow', shape: LINE, color: 0xffb050, brightness: 4, alpha: 1, size: 0.009, life: 0.6, drag: 0.8, gravity: 9.8, bounce: 0.45, exposure: 1 / 60 },
+  fire: { pool: 'glow', shape: CLOUD, softness: 0.55, color: 0xff7420, brightness: 1.5, alpha: 0.8, size: 0.8, growth: 0.7, life: 0.7, drag: 0.8, gravity: -4, exposure: 1 / 50 },
 };
 
-const vertexShader = /* glsl */ `
-  attribute vec4 offsetSize;
-  attribute vec4 tint;
-  attribute vec4 stretch;
-  uniform float fogDensity;
-  varying vec2 vUv;
-  varying vec4 vTint;
-  varying float vFog;
-
-  void main() {
-    vec4 centre = viewMatrix * vec4(offsetSize.xyz, 1.0);
-    vec3 axis = mat3(viewMatrix) * stretch.xyz;
-    float spin = stretch.w;
-    vec2 corner = mat2(cos(spin), sin(spin), -sin(spin), cos(spin)) * position.xy;
-    float length2d = length(axis.xy);
-    if (length2d > 0.001) {
-      vec2 along = axis.xy / length2d;
-      corner = along * position.x * (1.0 + length2d / offsetSize.w) + vec2(-along.y, along.x) * position.y;
-    }
-    centre.xy += corner * offsetSize.w;
-    gl_Position = projectionMatrix * centre;
-
-    float depth = -centre.z;
-    vFog = 1.0 - exp(-fogDensity * fogDensity * depth * depth);
-    vUv = position.xy + 0.5;
-    vTint = vec4(tint.rgb, tint.a * smoothstep(0.8, 3.5, depth));
-  }
-`;
-
-const fragmentShader = /* glsl */ `
-  uniform sampler2D puff;
-  uniform vec3 fogColor;
-  uniform vec3 light;
-  uniform float additive;
-  varying vec2 vUv;
-  varying vec4 vTint;
-  varying float vFog;
-
-  void main() {
-    float alpha = texture2D(puff, vUv).a * vTint.a;
-    if (alpha < 0.004) discard;
-    vec3 color = vTint.rgb * mix(light, vec3(1.0), additive);
-    color = mix(color, fogColor, vFog * (1.0 - additive));
-    alpha *= 1.0 - vFog * additive;
-    gl_FragColor = vec4(color, alpha);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
-
-function puffTexture() {
-  const size = 64;
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = ((x + 0.5) / size) * 2 - 1;
-      const v = ((y + 0.5) / size) * 2 - 1;
-      const lumps = 0.8 + 0.2 * Math.sin(u * 7 + Math.sin(v * 5)) * Math.sin(v * 8 + u * 3);
-      const falloff = Math.max(0, 1 - Math.hypot(u, v)) ** 1.4;
-      data.set([255, 255, 255, Math.round(255 * Math.min(1, falloff * lumps * 1.5))], (y * size + x) * 4);
-    }
-  }
-  const texture = new THREE.DataTexture(data, size, size);
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-/** Fixed ring buffer of billboards sharing one draw call. */
-function createPool(capacity, blending, uniforms) {
-  const geometry = new THREE.InstancedBufferGeometry();
-  const plane = new THREE.PlaneGeometry(1, 1);
-  geometry.setIndex(plane.index);
-  geometry.setAttribute('position', plane.getAttribute('position'));
-  const attribute = () =>
-    new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.DynamicDrawUsage);
-  const offsetSize = attribute();
-  const tint = attribute();
-  const stretch = attribute();
-  geometry.setAttribute('offsetSize', offsetSize);
-  geometry.setAttribute('tint', tint);
-  geometry.setAttribute('stretch', stretch);
-
-  const material = new THREE.ShaderMaterial({
-    uniforms: { ...uniforms, additive: { value: blending === THREE.AdditiveBlending ? 1 : 0 } },
-    vertexShader,
-    fragmentShader,
-    blending,
-    transparent: true,
-    depthWrite: false,
-  });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 2;
-
-  const state = Array.from({ length: capacity }, () => ({
-    age: 0, fresh: false, life: 0, size: 0, growth: 0, drag: 0, gravity: 0, alpha: 0, stretch: 0, vx: 0, vy: 0, vz: 0,
-  }));
-  let cursor = 0;
-  let limit = capacity;
-  let alive = 0;
-
-  const setLimit = (scale) => {
-    limit = Math.max(1, Math.min(capacity, Math.round(capacity * scale)));
-    geometry.instanceCount = limit;
-    cursor %= limit;
-  };
-
-  const spawn = (kind, position, velocity, size, life, spread, color) => {
-    const i = cursor;
-    cursor = (cursor + 1) % limit;
-    const p = state[i];
-    if (p.age >= p.life) alive++;
-    p.age = 0;
-    p.fresh = true;
-    p.life = life * (0.7 + Math.random() * 0.6);
-    p.size = size * (0.7 + Math.random() * 0.6);
-    p.growth = kind.growth * size;
-    p.drag = kind.drag;
-    p.gravity = kind.gravity;
-    p.alpha = kind.alpha;
-    p.stretch = kind.stretch ?? 0;
-    p.vx = velocity.x + (Math.random() - 0.5) * spread * 2;
-    p.vy = velocity.y + (Math.random() - 0.5) * spread;
-    p.vz = velocity.z + (Math.random() - 0.5) * spread * 2;
-    const jitter = size * 0.5;
-    offsetSize.setXYZW(
-      i,
-      position.x + (Math.random() - 0.5) * jitter,
-      position.y + (Math.random() - 0.5) * jitter,
-      position.z + (Math.random() - 0.5) * jitter,
-      p.size,
-    );
-    tint.setXYZW(i, color.r, color.g, color.b, 0);
-    stretch.setXYZW(i, 0, 0, 0, Math.random() * Math.PI * 2);
-  };
-
-  const step = (i, p, dt) => {
-    const slow = Math.exp(-p.drag * dt);
-    p.vx *= slow;
-    p.vy = p.vy * slow - p.gravity * dt;
-    p.vz *= slow;
-    const o = i * 4;
-    const data = offsetSize.array;
-    data[o] += p.vx * dt;
-    data[o + 3] = p.size + p.growth * p.age;
-    data[o + 1] = Math.max(data[o + 3] * 0.4, data[o + 1] + p.vy * dt);
-    data[o + 2] += p.vz * dt;
-    const t = p.age / p.life;
-    tint.array[o + 3] = t < 1 ? p.alpha * Math.min(1, t * 8 + 0.2) * (1 - t * t) : 0;
-    stretch.array[o] = p.vx * p.stretch;
-    stretch.array[o + 1] = p.vy * p.stretch;
-    stretch.array[o + 2] = p.vz * p.stretch;
-  };
-
-  const update = (dt) => {
-    if (alive === 0) return;
-    for (let i = 0; i < capacity; i++) {
-      const p = state[i];
-      if (p.age >= p.life) continue;
-      // A particle is drawn where it was emitted before it starts moving, or it would jump ahead of a fast car.
-      const elapsed = p.fresh ? 0 : dt;
-      p.fresh = false;
-      p.age += elapsed;
-      if (p.age >= p.life) alive--;
-      step(i, p, elapsed);
-    }
-    offsetSize.needsUpdate = true;
-    tint.needsUpdate = true;
-    stretch.needsUpdate = true;
-  };
-
-  return { mesh, spawn, update, setLimit };
-}
-
-export function createParticles({ scene, quality, events }) {
+export function createParticles({ renderer, scene, camera, quality, events }) {
+  const noise = createNoiseTexture();
   const uniforms = {
-    puff: { value: puffTexture() },
+    noise: { value: noise },
     fogColor: { value: new THREE.Color() },
     fogDensity: { value: 0 },
     light: { value: new THREE.Color(1, 1, 1) },
+    lampColor: { value: new THREE.Color(TAIL_LIGHT) },
+    lamp: { value: new THREE.Vector4() },
+    car: { value: new THREE.Vector3() },
+    pixel: { value: 0.001 },
   };
   const pools = {
-    alpha: createPool(CAPACITY.alpha, THREE.NormalBlending, uniforms),
-    additive: createPool(CAPACITY.additive, THREE.AdditiveBlending, uniforms),
+    soft: createParticlePool(CAPACITY.soft, uniforms, false),
+    sharp: createParticlePool(CAPACITY.sharp, uniforms, false),
+    glow: createParticlePool(CAPACITY.glow, uniforms, true),
   };
   const colors = Object.fromEntries(Object.entries(KINDS).map(([name, kind]) => [name, new THREE.Color(kind.color)]));
   const custom = new THREE.Color();
-
-  const applyQuality = (settings) => {
-    for (const pool of Object.values(pools)) pool.setLimit(settings.particleScale);
-  };
-  applyQuality(quality.settings);
-  events.on('quality', ({ settings }) => applyQuality(settings));
-  scene.add(pools.alpha.mesh, pools.additive.mesh);
+  const cameraVelocity = new THREE.Vector3();
+  const lastEye = new THREE.Vector3();
+  let density = quality.settings.particleScale;
+  events.on('quality', ({ settings }) => {
+    density = settings.particleScale;
+  });
+  for (const { mesh } of Object.values(pools)) scene.add(mesh);
 
   const readColor = (value) => {
     if (typeof value === 'number') return custom.setHex(value);
@@ -215,22 +55,33 @@ export function createParticles({ scene, quality, events }) {
     return custom.copy(value);
   };
 
+  const followCamera = (dt) => {
+    if (dt > 0) cameraVelocity.subVectors(camera.position, lastEye).divideScalar(dt);
+    if (cameraVelocity.length() > CAMERA_CUT) cameraVelocity.setScalar(0);
+    lastEye.copy(camera.position);
+    uniforms.pixel.value = 2 / (camera.projectionMatrix.elements[5] * renderer.domElement.height);
+  };
+
   return {
+    /** Tileable cloud noise, shared with everything else made of dust, water or worn stone. */
+    noise,
+
     emit(name, position, velocity, options) {
       const kind = KINDS[name];
       const color = options?.color === undefined ? colors[name] : readColor(options.color);
       const count = options?.count ?? 1;
+      const size = options?.size ?? kind.size;
+      const life = options?.life ?? kind.life;
+      const spread = options?.spread ?? 1;
       for (let i = 0; i < count; i++) {
-        pools[kind.blend].spawn(
-          kind,
-          position,
-          velocity,
-          options?.size ?? kind.size,
-          options?.life ?? kind.life,
-          options?.spread ?? 1,
-          color,
-        );
+        if (Math.random() < density) pools[kind.pool].spawn(kind, position, velocity, size, life, spread, color);
       }
+    },
+
+    /** Clouds thin out in front of the car at `position` and take on the glow of its tail lights at `lamps`. */
+    setCar(position, lamps, brightness) {
+      uniforms.car.value.copy(position);
+      uniforms.lamp.value.set(lamps.x, lamps.y, lamps.z, brightness);
     },
 
     update(dt, atmosphere) {
@@ -238,8 +89,8 @@ export function createParticles({ scene, quality, events }) {
       uniforms.fogDensity.value = atmosphere.fogDensity;
       uniforms.light.value.fromArray(atmosphere.sunColor).multiplyScalar(0.3 * atmosphere.sunIntensity);
       uniforms.light.value.addScalar(0.15 + 0.35 * atmosphere.ambient).add(fog);
-      pools.alpha.update(dt);
-      pools.additive.update(dt);
+      followCamera(dt);
+      for (const name in pools) pools[name].update(dt, cameraVelocity);
     },
   };
 }
