@@ -36,3 +36,23 @@ test('track is continuous and x offsets are perpendicular', () => {
     assert.ok(Math.abs(Math.hypot(right.x - a.x, right.z - a.z) - 5) < 1e-9);
   }
 });
+
+test('the road bends gently and joins up across laps', () => {
+  const track = createTrack();
+  for (let s = 0; s < LAP_LENGTH + 100; s += 5) {
+    assert.ok(Math.abs(track.yaw(s)) <= 0.6, `yaw ${track.yaw(s)} at ${s}`);
+    const turn = Math.abs(track.yaw(s + 5) - track.yaw(s));
+    assert.ok(turn < 5 / 180, `radius ${5 / turn} at ${s}`);
+  }
+});
+
+test('the light never jumps, not even where a lap ends', () => {
+  for (let s = 0; s < LAP_LENGTH + 200; s += 2) {
+    const [here, next] = [sampleAtmosphere(s), sampleAtmosphere(s + 2)];
+    for (const [field, value] of Object.entries(here)) {
+      if (field === 'zone') continue;
+      const [from, to] = [[value].flat(), [next[field]].flat()];
+      from.forEach((number, i) => assert.ok(Math.abs(to[i] - number) < 0.12 * Math.max(1, Math.abs(number)), `${field} at ${s}`));
+    }
+  }
+});
