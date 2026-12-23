@@ -1,216 +1,280 @@
-import { CAR, ROAD, laneCenter } from '../config.js';
+import { CAR, HANDLING, laneCenter } from '../config.js';
 import { clamp, damp, lerp } from '../core/math.js';
 import { waterDepthAt } from '../world/route.js';
+import { coastDeceleration, engineAcceleration, updateBoost, updateGearbox } from './powertrain.js';
+import { targetLateralSpeed, targetSteerAngle, targetYawRate } from './steering.js';
+import { createTrackProjection, wrapAngle } from './trackProjection.js';
+import { createVehicleBody } from './vehicleBody.js';
 
-const SUBSTEP = 1 / 120;
-const MAX_X = 6.6;
-const GEAR_TOPS = [14, 25, 37, 49, 61, 72, CAR.boostSpeed];
-const DOWNSHIFT_MARGIN = 3;
-
-const DRIVE = { rate: 1.2, maxAccel: 32 };
-const BOOST = { rate: 2, maxAccel: 30, drain: 1 / 3, minToStart: 0.08, idleRefill: 0.02, driftRefill: 0.28 };
-const BRAKE_DECEL = 38;
-const LATERAL = { max: 14, driftMax: 15, grip: 18, driftGrip: 5, fullGripSpeed: 30 };
-const SETTLE = { rate: 3.5, maxSpeed: 3, lookAhead: 0.09 };
-const GRAVITY = 22;
-const SPRING = { stiffness: 220, damping: 16, airTarget: -0.5 };
-const WATER_DRAG = 0.6;
+const { chassis: CHASSIS, grip: GRIP, brakes: BRAKES, slide: SLIDE, air: AIR, impact: IMPACT } = HANDLING;
+const { edge: EDGE, edgeScrub: SCRUB, steering: STEERING } = HANDLING;
 const SPLASH_DEPTH = 0.02;
-const STUN_TIME = 0.9;
+const RISING_SPEED = 2;
+const MIN_AIR_TIME = 0.12;
+const LATERAL_GAIN = 8;
 
+const startState = () => ({
+  s: 0,
+  x: laneCenter(1),
+  y: 0,
+  yaw: 0,
+  speed: 0,
+  lateralSpeed: 0,
+  verticalSpeed: 0,
+  steer: 0,
+  throttle: 0,
+  brake: 0,
+  rpm: 0.15,
+  gear: 1,
+  boost: 0.5,
+  boosting: false,
+  drifting: false,
+  slip: 0,
+  grounded: true,
+  compression: 0,
+  waterDepth: 0,
+  stun: 0,
+});
+
+/**
+ * `position`, `orientation` and `wheels` are the car's world pose for drawing; `sim` is private to this module.
+ */
 export function createPlayer() {
   return {
-    s: 0,
-    x: laneCenter(1),
-    y: 0,
-    yaw: 0,
-    speed: 0,
-    lateralSpeed: 0,
-    verticalSpeed: 0,
-    steer: 0,
-    throttle: 0,
-    brake: 0,
-    rpm: 0.15,
-    gear: 1,
-    boost: 0.5,
-    boosting: false,
-    drifting: false,
-    slip: 0,
-    grounded: true,
-    compression: 0,
-    compressionSpeed: 0,
-    waterDepth: 0,
-    stun: 0,
+    ...startState(),
+    position: { x: laneCenter(1), y: 0, z: 0 },
+    orientation: { x: 0, y: 0, z: 0, w: 1 },
+    wheels: Array.from({ length: 4 }, () => ({ height: CAR.wheelRadius, steer: 0, spin: 0 })),
+    sim: {
+      body: createVehicleBody(),
+      road: createTrackProjection(),
+      placed: false,
+      boostLock: 0,
+      airTime: 0,
+      grip: 1,
+      steerAngle: 0,
+    },
   };
 }
 
-export const resetPlayer = (player) => Object.assign(player, createPlayer());
+export const resetPlayer = (player, track) => placePlayer(player, track);
 
-export function stepPlayer(player, controls, dt, { events }) {
-  if (dt <= 0) return;
-  const steps = Math.ceil(dt / SUBSTEP - 1e-6);
-  const h = dt / steps;
-  for (let i = 0; i < steps; i++) integrate(player, controls, h, events);
+/** Puts the car on its wheels at any state, e.g. { s, x, speed }. */
+export function placePlayer(player, track, state = {}) {
+  Object.assign(player, startState(), state);
+  Object.assign(player.sim, { boostLock: 0, airTime: 0, grip: 1, steerAngle: 0 });
+  enterWorld(player, track);
 }
 
-/** side is the side of the car that was hit: -1 left, 1 right. */
-export function applyImpact(player, { heavy, side }) {
+export function stepPlayer(player, controls, dt, { track, events }) {
+  if (!player.sim.placed) enterWorld(player, track);
+  if (dt <= 0) return;
+  const steps = Math.max(1, Math.round(dt / HANDLING.substep));
+  for (let i = 0; i < steps; i++) integrate(player, controls, dt / steps, track, events);
+}
+
+/** side: where the car was hit, -1 left or 1 right. bite: 0 for a glancing touch .. 1 for a head-on hit. */
+export function applyImpact(player, { heavy, side, bite = 1 }) {
+  const { sim } = player;
+  const { velocity, angularVelocity } = sim.body;
   const away = -(side || Math.sign(player.x) || 1);
+  const keep = heavy ? lerp(IMPACT.heavyKeep[0], IMPACT.heavyKeep[1], bite) : IMPACT.lightKeep;
+  const forward = Math.max(player.speed * keep, Math.min(player.speed, IMPACT.minSpeed));
   if (heavy) {
-    player.speed *= 0.25;
-    player.stun = STUN_TIME;
-    player.lateralSpeed = away * 9;
-    player.compressionSpeed += 6;
+    setRoadVelocity(sim, forward, away * lerp(IMPACT.heavyDeflection[0], IMPACT.heavyDeflection[1], bite));
+    angularVelocity.y = away * -IMPACT.spin * bite;
+    player.stun = IMPACT.stun;
+    sim.grip = IMPACT.grip;
+    sim.boostLock = IMPACT.boostLock;
   } else {
-    player.speed *= 0.88;
-    player.lateralSpeed += away * 3;
-    player.compressionSpeed += 2;
+    setRoadVelocity(sim, forward, player.lateralSpeed + away * IMPACT.lightDeflection);
   }
+  velocity.y = Math.max(0, velocity.y);
+  readMotion(player);
 }
 
 export function launch(player, verticalSpeed) {
-  player.grounded = false;
+  player.sim.body.velocity.y = verticalSpeed;
   player.verticalSpeed = verticalSpeed;
+  player.grounded = false;
 }
 
-function integrate(player, controls, h, events) {
-  player.stun = Math.max(0, player.stun - h);
-  const inControl = player.stun === 0;
-  smoothInputs(player, controls, inControl, h);
-  updateBoost(player, controls, inControl, h, events);
-  updateSpeed(player, inControl, h);
-  updateLateral(player, controls, inControl, h);
-  updateAttitude(player, controls, h);
-  updateVertical(player, h, events);
-  updateWater(player, h, events);
-  updateGearbox(player, h, events);
-  player.s += player.speed * h;
+function enterWorld(player, track) {
+  const { sim } = player;
+  const yaw = track.yaw(player.s);
+  track.toWorld(player.s, player.x, 0, player.position);
+  sim.body.place(player.position.x, player.position.z, yaw + player.yaw, player.speed);
+  sim.placed = true;
+  sim.road.project(track, player.position.x, player.position.z, player.s);
+  readPose(player, HANDLING.substep);
 }
 
-function smoothInputs(player, controls, inControl, h) {
-  player.steer = damp(player.steer, inControl ? controls.steer : 0, 20, h);
-  player.throttle = damp(player.throttle, controls.throttle, 8, h);
-  player.brake = damp(player.brake, controls.brake, 10, h);
+function integrate(player, controls, dt, track, events) {
+  const { sim } = player;
+  player.stun = Math.max(0, player.stun - dt);
+  sim.boostLock = Math.max(0, sim.boostLock - dt);
+  smoothInputs(player, controls, dt);
+  updateSlide(player, controls, dt);
+  updateBoost(player, controls, sim.boostLock > 0, dt, events);
+  drive(player, controls, dt);
+  steer(player, controls, dt);
+
+  const fallSpeed = -sim.body.velocity.y;
+  sim.body.step(dt);
+  sim.road.project(track, sim.body.position.x, sim.body.position.z, player.s);
+  keepOnRoad(player, controls, dt);
+  readMotion(player);
+  readPose(player, dt);
+  updateContact(player, fallSpeed, dt, events);
+  updateWater(player, events);
+  updateSlip(player, dt);
+  updateGearbox(player, dt, events);
+}
+
+function smoothInputs(player, controls, dt) {
+  player.steer = damp(player.steer, controls.steer, 20, dt);
+  player.throttle = damp(player.throttle, controls.throttle, 8, dt);
+  player.brake = damp(player.brake, controls.brake, 10, dt);
+}
+
+function updateSlide(player, controls, dt) {
+  const { sim } = player;
   player.drifting =
-    inControl && player.grounded && controls.drift && Math.abs(controls.steer) > 0.3 && player.speed > 25;
+    Boolean(controls.handbrake) &&
+    player.grounded &&
+    player.stun === 0 &&
+    player.speed > SLIDE.minSpeed &&
+    Math.abs(controls.steer) > STEERING.deadzone;
+  if (player.drifting) sim.grip = 0;
+  else if (player.stun === 0) sim.grip = damp(sim.grip, 1, GRIP.recovery, dt);
+  sim.body.setGrip(lerp(GRIP.slideFront, GRIP.front, sim.grip), lerp(GRIP.slideRear, GRIP.rear, sim.grip));
 }
 
-function updateBoost(player, controls, inControl, h, events) {
-  const threshold = player.boosting ? 0 : BOOST.minToStart;
-  const boosting = inControl && controls.boost && player.boost > threshold;
-  if (boosting !== player.boosting) {
-    player.boosting = boosting;
-    events.emit('boost', { active: boosting });
+function drive(player, controls, dt) {
+  const { body, road } = player.sim;
+  const { mass } = CHASSIS;
+  const braking = player.brake * BRAKES.decel * mass;
+  const handbrake = controls.handbrake ? BRAKES.handbrakeDecel * mass : 0;
+  const power = 1 - Math.min(1, player.brake * 2);
+  body.applyEngineForce(engineAcceleration(player) * mass * power);
+  body.setBrakes(braking * BRAKES.frontShare, braking * (1 - BRAKES.frontShare) + handbrake, dt);
+
+  const drag = (coastDeceleration(player) + player.waterDepth * HANDLING.waterDrag * player.speed) * mass;
+  body.push(-road.forwardX * drag, -road.forwardZ * drag);
+}
+
+function steer(player, controls, dt) {
+  const { sim } = player;
+  const { body, road } = sim;
+  if (player.stun > 0) return;
+  const lateralSpeed = targetLateralSpeed(player, controls);
+  const yawRate = targetYawRate(player, lateralSpeed, road.curvature);
+  const turn = STEERING.angleRate * dt;
+  sim.steerAngle += clamp(targetSteerAngle(player, yawRate) - sim.steerAngle, -turn, turn);
+  body.setSteering(sim.steerAngle);
+
+  const response = player.grounded ? STEERING.yawResponse : AIR.yawResponse;
+  body.angularVelocity.y = damp(body.angularVelocity.y, yawRate, response, dt);
+  if (player.drifting) pushSideways(player, lateralSpeed, SLIDE.force);
+  else if (!player.grounded) pushSideways(player, lateralSpeed, AIR.force);
+}
+
+/** Holds a sideways speed with a limited force where the tyres cannot do it. */
+function pushSideways(player, lateralSpeed, limit) {
+  const { body, road } = player.sim;
+  const bend = -road.curvature * player.speed ** 2;
+  const correction = clamp((lateralSpeed - player.lateralSpeed) * LATERAL_GAIN, -limit, limit);
+  const force = (bend + correction) * CHASSIS.mass;
+  body.push(road.rightX * force, road.rightZ * force);
+}
+
+function keepOnRoad(player, controls, dt) {
+  const { body, road } = player.sim;
+  const side = Math.sign(road.x);
+  const beyond = Math.abs(road.x) - EDGE;
+  const rubbing = beyond > -0.15 && controls.steer * side > STEERING.deadzone;
+  if (beyond <= 0 && !rubbing) return;
+
+  const { forward, lateral } = roadVelocity(player.sim);
+  const outward = Math.max(0, lateral * side);
+  let kept = 1 - (rubbing ? SCRUB.rubbing * dt : 0);
+  let sideways = lateral;
+  if (beyond > 0) {
+    body.position.x -= road.rightX * beyond * side;
+    body.position.z -= road.rightZ * beyond * side;
+    road.x = side * EDGE;
+    kept -= Math.min(SCRUB.max, outward * SCRUB.perLateralSpeed);
+    if (outward > 0) sideways = -side * outward * SCRUB.bounce;
   }
-  let change = BOOST.idleRefill;
-  if (player.drifting) change = BOOST.driftRefill;
-  if (boosting) change = -BOOST.drain;
-  player.boost = clamp(player.boost + change * h, 0, 1);
+  setRoadVelocity(player.sim, forward * kept, sideways);
 }
 
-function updateSpeed(player, inControl, h) {
-  const { speed } = player;
-  const cruise = player.throttle * CAR.cruiseSpeed * (player.drifting ? 0.93 : 1);
-  const target = player.boosting ? CAR.boostSpeed : cruise;
-  const gear = player.boosting ? BOOST : DRIVE;
+const flow = { forward: 0, lateral: 0 };
 
-  if (player.brake > 0.05) {
-    player.speed -= BRAKE_DECEL * player.brake * h;
-  } else if (speed > target) {
-    player.speed = Math.max(target, speed - (4 + 0.0012 * speed * speed) * h);
-  } else if (inControl && player.grounded) {
-    player.speed += Math.min(gear.maxAccel, (target - speed) * gear.rate) * h;
+function roadVelocity({ body, road }) {
+  const { x, z } = body.velocity;
+  flow.forward = x * road.forwardX + z * road.forwardZ;
+  flow.lateral = x * road.rightX + z * road.rightZ;
+  return flow;
+}
+
+function setRoadVelocity({ body, road }, forward, lateral) {
+  body.velocity.x = road.forwardX * forward + road.rightX * lateral;
+  body.velocity.z = road.forwardZ * forward + road.rightZ * lateral;
+}
+
+function readMotion(player) {
+  const { body, road } = player.sim;
+  const { forward, lateral } = roadVelocity(player.sim);
+  player.s = road.s;
+  player.x = road.x;
+  player.yaw = wrapAngle(body.heading() - road.yaw);
+  player.speed = Math.hypot(forward, lateral);
+  player.lateralSpeed = lateral;
+  player.verticalSpeed = body.velocity.y;
+}
+
+function readPose(player, dt) {
+  const { body } = player.sim;
+  body.getChassisTransform(player.position, player.orientation);
+  player.compression = body.compression;
+  const forwardSpeed = player.speed * Math.cos(player.yaw);
+  let lowest = Infinity;
+  for (let i = 0; i < player.wheels.length; i++) {
+    body.getWheel(i, dt, forwardSpeed, player.wheels[i]);
+    lowest = Math.min(lowest, player.wheels[i].height);
   }
-  player.speed = Math.max(0, player.speed);
+  player.y = Math.max(0, lowest - CAR.wheelRadius);
 }
 
-function updateLateral(player, controls, inControl, h) {
-  if (!inControl) {
-    player.lateralSpeed = damp(player.lateralSpeed, 0, 3, h);
-  } else if (player.grounded) {
-    const grip = player.drifting ? LATERAL.driftGrip : LATERAL.grip;
-    player.lateralSpeed = damp(player.lateralSpeed, targetLateralSpeed(player, controls), grip, h);
+function updateContact(player, fallSpeed, dt, events) {
+  const { sim } = player;
+  player.grounded = sim.body.wheelsOnGround >= 2 && player.verticalSpeed < RISING_SPEED;
+  if (!player.grounded) {
+    sim.airTime += dt;
+    return;
   }
-  player.x += player.lateralSpeed * h;
-  scrubEdge(player, h);
+  if (sim.airTime > MIN_AIR_TIME) events.emit('land', { force: Math.max(0, fallSpeed) });
+  sim.airTime = 0;
 }
 
-function targetLateralSpeed(player, controls) {
-  const authority = clamp(player.speed / LATERAL.fullGripSpeed, 0, 1);
-  if (Math.abs(controls.steer) > 0.1) {
-    return player.steer * (player.drifting ? LATERAL.driftMax : LATERAL.max) * authority;
+function updateWater(player, events) {
+  const depth = player.grounded ? waterDepthAt(player.s) : 0;
+  if (depth > SPLASH_DEPTH && player.waterDepth <= SPLASH_DEPTH) {
+    events.emit('splash', { depth, speed: player.speed });
   }
-  const predicted = player.x + player.lateralSpeed * SETTLE.lookAhead;
-  const lane = clamp(Math.round(predicted / ROAD.laneWidth + (ROAD.laneCount - 1) / 2), 0, ROAD.laneCount - 1);
-  const pull = clamp((laneCenter(lane) - player.x) * SETTLE.rate, -SETTLE.maxSpeed, SETTLE.maxSpeed);
-  return pull * authority;
+  player.waterDepth = depth;
 }
 
-function scrubEdge(player, h) {
-  if (Math.abs(player.x) <= MAX_X) return;
-  const side = Math.sign(player.x);
-  player.x = side * MAX_X;
-  if (player.lateralSpeed * side > 0) player.lateralSpeed = 0;
-  player.speed *= 1 - 0.12 * h;
-}
-
-function updateAttitude(player, controls, h) {
-  const heading = -Math.atan2(player.lateralSpeed, Math.max(player.speed, 20));
-  let yaw = heading;
-  if (player.drifting) yaw = heading * 2.2 - player.steer * 0.12;
-  if (player.stun > 0) yaw = Math.sin(player.stun * 11) * player.stun * 0.45;
-  player.yaw = damp(player.yaw, yaw, 12, h);
-
+function updateSlip(player, dt) {
   let slip = 0;
   if (player.grounded) {
-    const scrub = Math.abs(controls.steer * LATERAL.max - player.lateralSpeed);
-    slip = clamp((scrub - 16) / 10, 0, 0.6);
+    const travel = -Math.atan2(player.lateralSpeed, Math.max(player.speed, 5));
+    slip = clamp((Math.abs(player.yaw - travel) - 0.14) * 4, 0, 1);
     if (player.brake > 0.5 && player.speed > 30) slip = Math.max(slip, 0.45);
-    if (player.drifting) slip = 1;
-    if (player.stun > 0) slip = Math.max(slip, player.stun);
+    if (player.throttle > 0.5 && player.speed > 1 && player.speed < 12) slip = Math.max(slip, 0.5);
+    if (player.drifting) slip = Math.max(slip, 0.7);
+    slip = Math.max(slip, Math.min(1, player.stun * 2));
   }
-  player.slip = damp(player.slip, slip, 10, h);
-}
-
-function updateVertical(player, h, events) {
-  if (!player.grounded) {
-    player.verticalSpeed -= GRAVITY * h;
-    player.y += player.verticalSpeed * h;
-    if (player.y <= 0 && player.verticalSpeed <= 0) land(player, events);
-  }
-  const bumps = 0.035 * (Math.sin(player.s * 0.9) + Math.sin(player.s * 0.31 + 2));
-  const target = player.grounded ? bumps * clamp(player.speed / 40, 0, 1) : SPRING.airTarget;
-  player.compressionSpeed +=
-    ((target - player.compression) * SPRING.stiffness - player.compressionSpeed * SPRING.damping) * h;
-  player.compression = clamp(player.compression + player.compressionSpeed * h, -1, 1);
-}
-
-function land(player, events) {
-  const force = -player.verticalSpeed;
-  player.y = 0;
-  player.verticalSpeed = 0;
-  player.grounded = true;
-  player.compressionSpeed += force * 3;
-  events.emit('land', { force });
-}
-
-function updateWater(player, h, events) {
-  const depth = waterDepthAt(player.s);
-  const wading = player.grounded && depth > SPLASH_DEPTH;
-  if (wading && player.waterDepth <= SPLASH_DEPTH) events.emit('splash', { depth, speed: player.speed });
-  player.waterDepth = player.grounded ? depth : 0;
-  player.speed *= 1 - player.waterDepth * WATER_DRAG * h;
-}
-
-function updateGearbox(player, h, events) {
-  let gear = player.gear;
-  if (gear < CAR.gears && player.speed > GEAR_TOPS[gear - 1]) gear++;
-  else if (gear > 1 && player.speed < GEAR_TOPS[gear - 2] - DOWNSHIFT_MARGIN) gear--;
-  if (gear !== player.gear) {
-    player.gear = gear;
-    events.emit('gear', { gear });
-  }
-  const low = gear === 1 ? 0 : GEAR_TOPS[gear - 2];
-  const through = clamp((player.speed - low) / (GEAR_TOPS[gear - 1] - low), 0, 1);
-  player.rpm = damp(player.rpm, lerp(gear === 1 ? 0.15 : 0.55, 0.98, through), 18, h);
+  player.slip = damp(player.slip, slip, 10, dt);
 }

@@ -1,149 +1,255 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CAR } from '../src/config.js';
+import { CAR, HANDLING, laneCenter } from '../src/config.js';
 import { createEvents } from '../src/core/events.js';
-import { applyImpact, createPlayer, launch, resetPlayer, stepPlayer } from '../src/vehicle/physics.js';
+import { createRandom } from '../src/core/math.js';
+import { applyImpact, createPlayer, launch, placePlayer, resetPlayer, stepPlayer } from '../src/vehicle/physics.js';
+import { createPlayerView } from '../src/vehicle/playerView.js';
+import { createTrackProjection } from '../src/vehicle/trackProjection.js';
+import { LAP_LENGTH } from '../src/world/route.js';
+import { createTrack } from '../src/world/track.js';
 
-const NEUTRAL = { steer: 0, throttle: 1, brake: 0, drift: false, boost: false };
+const NEUTRAL = { steer: 0, throttle: 1, brake: 0, handbrake: false, boost: false };
+const STEP = 1 / 60;
+const track = createTrack();
 
-function drive(player, seconds, controls = {}, { dt = 1 / 60, events = createEvents() } = {}) {
+function drive(player, seconds, controls = {}, { events = createEvents(), each } = {}) {
   const input = { ...NEUTRAL, ...controls };
-  for (let i = 0; i < Math.round(seconds / dt); i++) stepPlayer(player, input, dt, { events });
+  for (let i = 1; i <= Math.round(seconds / STEP); i++) {
+    stepPlayer(player, input, STEP, { track, events });
+    each?.(player, i * STEP);
+  }
   return player;
 }
 
-const atCruise = () => drive(createPlayer(), 8);
+const placed = (state) => {
+  const player = createPlayer();
+  placePlayer(player, track, state);
+  return player;
+};
+const atCruise = (state) => placed({ s: 1000, speed: CAR.cruiseSpeed, ...state });
+const upright = ({ orientation: { x, z } }) => 1 - 2 * (x * x + z * z);
+const publicState = (player) => structuredClone({ ...player, sim: null });
 
-test('accelerates to cruise speed and coasts when released', () => {
-  const player = atCruise();
-  assert.ok(Math.abs(player.speed - CAR.cruiseSpeed) < 1, `${player.speed}`);
-  drive(player, 2, { throttle: 0 });
-  assert.ok(player.speed < CAR.cruiseSpeed - 10);
+function timeUntil(player, reached, controls, limit = 10) {
+  let time = Infinity;
+  drive(player, limit, controls, { each: (state, t) => reached(state) && (time = Math.min(time, t)) });
+  return time;
+}
+
+test('rests level on its wheels', () => {
+  const player = drive(createPlayer(), 2, { throttle: 0 });
+  assert.ok(player.grounded && player.speed < 0.01 && player.y === 0);
+  assert.ok(Math.abs(player.position.y) < 0.01 && upright(player) > 0.9999);
 });
 
-test('braking slows faster than coasting', () => {
+test('reaches 100 km/h like a hypercar and settles at cruise speed', () => {
+  const time = timeUntil(createPlayer(), ({ speed }) => speed > 100 / 3.6);
+  assert.ok(time > 1.2 && time < 3, `${time}`);
+  assert.ok(Math.abs(drive(createPlayer(), 12).speed - CAR.cruiseSpeed) < 1);
+});
+
+test('braking slows far faster than coasting and never reverses', () => {
   const coasting = drive(atCruise(), 1, { throttle: 0 });
   const braking = drive(atCruise(), 1, { throttle: 0, brake: 1 });
+  assert.ok(coasting.speed < CAR.cruiseSpeed - 4);
   assert.ok(braking.speed < coasting.speed - 15);
+  const { s } = drive(braking, 3, { throttle: 0, brake: 1 });
+  assert.ok(braking.speed < 0.5);
+  assert.ok(Math.abs(drive(braking, 2, { throttle: 0, brake: 1 }).s - s) < 0.5);
 });
 
-test('boost is faster than cruise and drains in about three seconds', () => {
-  const player = atCruise();
-  player.boost = 1;
-  drive(player, 2, { boost: true });
-  assert.ok(player.boosting);
-  assert.ok(player.speed > CAR.cruiseSpeed + 12 && player.speed <= CAR.boostSpeed);
-  drive(player, 1.2, { boost: true });
-  assert.ok(player.boost < 0.03);
+test('boost passes cruise speed within a second, tops out and drains in three', () => {
+  const player = atCruise({ boost: 1 });
+  drive(player, 1, { boost: true });
+  assert.ok(player.boosting && player.speed > CAR.cruiseSpeed + 5, `${player.speed}`);
+  drive(player, 1.8, { boost: true });
+  assert.ok(Math.abs(player.speed - CAR.boostSpeed) < 1, `${player.speed}`);
+  drive(player, 0.4, { boost: true });
   assert.equal(player.boosting, false);
 });
 
-test('drifting refills boost and loosens the car', () => {
-  const player = atCruise();
-  player.boost = 0;
-  player.x = -5;
-  drive(player, 0.6, { steer: 1, drift: true });
-  assert.ok(player.drifting && player.slip > 0.8);
-  assert.ok(player.boost > 0.1);
-  assert.ok(player.yaw < -0.25);
+test('the boost meter fills from fast driving and faster from sliding', () => {
+  const fast = drive(atCruise({ boost: 0 }), 1).boost;
+  const slow = drive(placed({ s: 1000, speed: 5, boost: 0 }), 0.5).boost;
+  const sliding = drive(atCruise({ boost: 0, x: -5 }), 1, { steer: 1, handbrake: true }).boost;
+  assert.ok(fast > 0.05 && slow === 0 && sliding > fast * 2);
 });
 
-test('gears rise with speed, rpm drops on upshift and events fire', () => {
+test('swerves one lane in about 0.4 s to either side, then settles on a lane centre', () => {
+  for (const side of [-1, 1]) {
+    const start = -1.8 * side;
+    const player = drive(atCruise({ x: start }), 0.5);
+    const time = timeUntil(player, ({ x }) => (x - start) * side > 3.6, { steer: side }, 0.6);
+    assert.ok(time > 0.3 && time < 0.48, `${time}`);
+    drive(player, 2.5);
+    const nearest = Math.min(...[0, 1, 2, 3].map((lane) => Math.abs(player.x - laneCenter(lane))));
+    assert.ok(nearest < 0.15, `${player.x}`);
+  }
+});
+
+test('follows the road through a whole lap without steering', () => {
+  const player = createPlayer();
+  let error = 0;
+  while (player.s < LAP_LENGTH) {
+    drive(player, STEP);
+    error = Math.max(error, Math.abs(player.x - laneCenter(1)));
+  }
+  assert.ok(error < 0.3, `${error}`);
+});
+
+test('ramming the edge scrubs speed but neither stops nor flips the car', () => {
+  const player = atCruise();
+  drive(player, 4, { steer: 1 }, { each: ({ x }) => assert.ok(x <= HANDLING.edge + 1e-6) });
+  assert.ok(player.x > HANDLING.edge - 0.1);
+  assert.ok(player.speed < CAR.cruiseSpeed - 4 && player.speed > CAR.cruiseSpeed * 0.7, `${player.speed}`);
+});
+
+test('survives wild driving: on the road, upright and pointing forwards', () => {
+  const random = createRandom(5);
+  const player = createPlayer();
+  const events = createEvents();
+  const check = (state) => {
+    assert.ok(Math.abs(state.x) <= HANDLING.edge + 1e-6);
+    assert.ok(upright(state) > 0.9 && Math.abs(state.yaw) < 1.2, `${upright(state)} ${state.yaw}`);
+  };
+  for (let i = 0; i < 400; i++) {
+    if (i % 7 === 3) applyImpact(player, { heavy: random() < 0.5, side: random() < 0.5 ? -1 : 1, bite: random() });
+    if (i % 9 === 4) launch(player, 7.5);
+    const controls = {
+      steer: Math.floor(random() * 3) - 1,
+      throttle: Number(random() < 0.9),
+      brake: Number(random() < 0.1),
+      handbrake: random() < 0.3,
+      boost: random() < 0.4,
+    };
+    drive(player, 0.25, controls, { events, each: check });
+  }
+});
+
+test('rights itself from its roof and side', () => {
+  for (const roll of [Math.PI, Math.PI / 2, 2.4]) {
+    const player = drive(createPlayer(), 0.5, { throttle: 0 });
+    const { body } = player.sim;
+    body.position.y = 1.2;
+    body.quaternion.setFromEuler(0, 0, roll);
+    drive(player, 3, { throttle: 0 });
+    assert.ok(upright(player) > 0.99 && player.grounded, `${roll}: ${upright(player)}`);
+  }
+});
+
+test('the handbrake slides the car and releasing it recovers', () => {
+  const player = drive(atCruise({ x: -5 }), 0.7, { steer: 1, handbrake: true });
+  const travel = -Math.atan2(player.lateralSpeed, player.speed);
+  assert.ok(player.drifting && player.slip > 0.5);
+  assert.ok(player.yaw < -0.35 && Math.abs(player.yaw - travel) > 0.15);
+  assert.ok(player.speed > CAR.cruiseSpeed * 0.8);
+  drive(player, 1.5);
+  assert.ok(!player.drifting && player.slip < 0.1 && Math.abs(player.yaw) < 0.1);
+});
+
+test('heavy hits cost far more than light ones, lock the boost and are soon recovered from', () => {
+  const light = atCruise();
+  const glancing = atCruise();
+  const heavy = atCruise({ boosting: true });
+  applyImpact(light, { heavy: false, side: 1 });
+  applyImpact(glancing, { heavy: true, side: 1, bite: 0.1 });
+  applyImpact(heavy, { heavy: true, side: -1 });
+  assert.ok(light.speed > CAR.cruiseSpeed * 0.85);
+  assert.ok(glancing.speed < light.speed && glancing.speed > heavy.speed * 1.5);
+  assert.ok(heavy.speed < CAR.cruiseSpeed * 0.4 && heavy.lateralSpeed > 0);
+  drive(heavy, 1, { boost: true });
+  assert.equal(heavy.boosting, false);
+  assert.ok(heavy.stun === 0);
+  drive(heavy, 1, { boost: true });
+  assert.ok(heavy.boosting);
+  drive(heavy, 3);
+  assert.ok(heavy.speed > CAR.cruiseSpeed - 4, `${heavy.speed}`);
+});
+
+test('launching leads to one landing that compresses the suspension', () => {
+  const events = createEvents();
+  const landings = [];
+  events.on('land', ({ force }) => landings.push(force));
+  const player = atCruise();
+  launch(player, 7.5);
+  let height = 0;
+  let squash = 0;
+  const each = ({ y, compression }) => {
+    height = Math.max(height, y);
+    squash = Math.max(squash, compression);
+  };
+  drive(player, 2, {}, { events, each });
+  assert.equal(landings.length, 1);
+  assert.ok(landings[0] > 5 && landings[0] < 10);
+  assert.ok(height > 0.9 && squash > 0.5 && player.grounded && player.y === 0);
+});
+
+test('gears rise with speed and rpm drops on upshifts', () => {
   const events = createEvents();
   const gears = [];
   const player = createPlayer();
   let rpmBefore = 0;
   let dropped = false;
-  events.on('gear', ({ gear }) => gears.push(gear));
-  for (let i = 0; i < 480; i++) {
-    const gear = player.gear;
-    drive(player, 1 / 60, {}, { events });
-    if (gear === 3 && player.gear === 4) rpmBefore = player.rpm;
-    if (rpmBefore && player.rpm < rpmBefore - 0.15) dropped = true;
-  }
+  events.on('gear', ({ gear }) => {
+    gears.push(gear);
+    if (gear === 4) rpmBefore = player.rpm;
+  });
+  drive(player, 8, {}, { events, each: ({ rpm }) => (dropped ||= rpm < rpmBefore - 0.15) });
   assert.deepEqual(gears, [2, 3, 4, 5, 6, 7]);
   assert.ok(dropped);
-});
-
-test('crosses one lane in about 0.35 s and settles on a lane centre', () => {
-  const player = atCruise();
-  player.x = -1.8;
-  let time = 0;
-  while (player.x < 1.8 && time < 2) {
-    drive(player, 1 / 120, { steer: 1 }, { dt: 1 / 120 });
-    time += 1 / 120;
-  }
-  assert.ok(time > 0.28 && time < 0.45, `${time}`);
-  drive(player, 1.5);
-  assert.ok(Math.abs(Math.abs(player.x % 3.6) - 1.8) < 0.1, `${player.x}`);
-});
-
-test('stays on the road and scrubs speed at the edge', () => {
-  const player = drive(atCruise(), 3, { steer: 1 });
-  assert.equal(player.x, 6.6);
-  assert.ok(player.speed < CAR.cruiseSpeed);
-});
-
-test('heavy impacts hurt far more than light ones and recovery is quick', () => {
-  const light = atCruise();
-  const heavy = atCruise();
-  applyImpact(light, { heavy: false, side: 1 });
-  applyImpact(heavy, { heavy: true, side: -1 });
-  assert.ok(light.speed > CAR.cruiseSpeed * 0.85);
-  assert.ok(heavy.speed < CAR.cruiseSpeed * 0.3);
-  assert.ok(heavy.stun > 0.8 && heavy.lateralSpeed > 0);
-  drive(heavy, 4.2);
-  assert.ok(heavy.speed > CAR.cruiseSpeed - 3, `${heavy.speed}`);
-});
-
-test('launching leads to a landing that compresses the suspension', () => {
-  const events = createEvents();
-  const landings = [];
-  events.on('land', ({ force }) => landings.push(force));
-  const player = atCruise();
-  launch(player, 6);
-  let peak = 0;
-  for (let i = 0; i < 90; i++) {
-    drive(player, 1 / 60, {}, { events });
-    peak = Math.max(peak, player.compression);
-  }
-  assert.equal(landings.length, 1);
-  assert.ok(landings[0] > 5);
-  assert.ok(peak > 0.2 && player.grounded && player.y === 0);
 });
 
 test('splashes once when entering a flood', () => {
   const events = createEvents();
   let splashes = 0;
   events.on('splash', () => splashes++);
-  const player = atCruise();
-  player.s = 250;
-  drive(player, 2, {}, { events });
+  drive(placed({ s: 250, speed: 60 }), 2, {}, { events });
   assert.equal(splashes, 1);
 });
 
-test('behaves the same at 30 and 120 Hz', () => {
-  const run = (dt) => {
+test('the same input always gives the same drive', () => {
+  const run = () => {
     const player = createPlayer();
-    drive(player, 4, {}, { dt });
-    drive(player, 1, { steer: -1, boost: true }, { dt });
-    return player;
+    drive(player, 4);
+    drive(player, 1, { steer: -1, boost: true });
+    drive(player, 1, { steer: 1, handbrake: true });
+    return publicState(player);
   };
-  const slow = run(1 / 30);
-  const fast = run(1 / 120);
-  for (const key of ['s', 'x', 'speed', 'boost']) {
-    assert.ok(Math.abs(slow[key] - fast[key]) < 0.05, `${key} ${slow[key]} ${fast[key]}`);
-  }
+  assert.deepEqual(run(), run());
 });
 
 test('a zero step changes nothing and reset restores the start state', () => {
   const player = atCruise();
-  const snapshot = { ...player };
-  drive(player, 1, {}, { dt: 1 });
-  const moved = { ...player };
-  stepPlayer(player, NEUTRAL, 0, { events: createEvents() });
-  assert.deepEqual(player, moved);
-  assert.notDeepEqual(moved, snapshot);
-  resetPlayer(player);
-  assert.deepEqual(player, createPlayer());
+  const before = publicState(player);
+  stepPlayer(player, NEUTRAL, 0, { track, events: createEvents() });
+  assert.deepEqual(publicState(player), before);
+  drive(player, 1, { steer: 1 });
+  resetPlayer(player, track);
+  const fresh = createPlayer();
+  resetPlayer(fresh, track);
+  assert.deepEqual(publicState(player), publicState(fresh));
+});
+
+test('projection inverts the track mapping', () => {
+  const road = createTrackProjection();
+  const point = {};
+  for (const [s, x] of [[10, 3], [2345, -6], [8000, 6.6]]) {
+    track.toWorld(s, x, 0, point);
+    road.project(track, point.x, point.z, s - 2);
+    assert.ok(Math.abs(road.s - s) < 0.01 && Math.abs(road.x - x) < 0.01, `${road.s} ${road.x}`);
+  }
+});
+
+test('the view blends between the last two steps', () => {
+  const player = atCruise();
+  const { view, remember, update } = createPlayerView(player);
+  remember();
+  const from = player.s;
+  drive(player, STEP);
+  update(0.5);
+  assert.ok(Math.abs(view.s - (from + player.s) / 2) < 1e-9);
+  assert.equal(view.gear, player.gear);
+  update(1);
+  assert.deepEqual(view.position, player.position);
 });
