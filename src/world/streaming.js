@@ -4,9 +4,10 @@ export const SLOT_COUNT = Math.ceil((VIEW.ahead + VIEW.behind) / VIEW.chunkLengt
 
 export const slotOf = (index) => ((index % SLOT_COUNT) + SLOT_COUNT) % SLOT_COUNT;
 
-export const firstChunk = (s) => Math.floor((s - VIEW.behind) / VIEW.chunkLength);
-
 export const lastChunk = (s) => Math.floor((s + VIEW.ahead) / VIEW.chunkLength);
+
+/** Counted back from the last chunk: rounding both ends on their own can ask for more chunks than there are slots. */
+export const firstChunk = (s) => lastChunk(s) - SLOT_COUNT + 1;
 
 /** Nearest visible chunk that no slot holds yet, or null. `held` maps slot to chunk index. */
 export function nextMissingChunk(held, s) {
