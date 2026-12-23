@@ -16,6 +16,13 @@ test('every visible range fits in the slots', () => {
   for (let s = 0; s < 500; s += 0.5) assert.ok(lastChunk(s) - firstChunk(s) < SLOT_COUNT);
 });
 
+test('filling ends right next to a chunk boundary', () => {
+  for (const s of [-1e-14, VIEW.chunkLength - 1e-14, VIEW.chunkLength + 1e-14]) {
+    assert.ok(lastChunk(s) - firstChunk(s) < SLOT_COUNT);
+    assert.equal(fill([], s).length, SLOT_COUNT);
+  }
+});
+
 test('initial fill covers the view, nearest chunk first', () => {
   const built = fill([], 0);
   assert.equal(built[0], 0);
