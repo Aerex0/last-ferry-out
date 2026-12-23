@@ -20,12 +20,16 @@ const clip = (from, to, half) => {
 
 /**
  * Swept test of the car moving from (s0, x0, y0) to (s1, x1, y1) in track space against an obstacle
- * { s, x, angle, halfWidth, halfLength, height }. True when they touch anywhere along the way.
+ * { s, x, angle, halfWidth, halfLength, height }. True when they touch anywhere along the way: at some moment no
+ * side of either box separates them.
  */
 export function sweptHit(obstacle, s0, x0, y0, s1, x1, y1) {
   if (Math.min(y0, y1) > obstacle.height - CLEARANCE) return false;
-  const sin = Math.sin(obstacle.angle);
-  const cos = Math.cos(obstacle.angle);
+  const { angle, halfWidth, halfLength } = obstacle;
+  const sin = Math.sin(angle);
+  const cos = Math.cos(angle);
+  const slant = Math.abs(sin);
+  const level = Math.abs(cos);
   const ds0 = s0 - obstacle.s;
   const dx0 = x0 - obstacle.x;
   const ds1 = s1 - obstacle.s;
@@ -33,8 +37,10 @@ export function sweptHit(obstacle, s0, x0, y0, s1, x1, y1) {
   axis.near = 0;
   axis.far = 1;
   return (
-    clip(ds0 * cos - dx0 * sin, ds1 * cos - dx1 * sin, obstacle.halfLength + CAR_HALF_LENGTH) &&
-    clip(ds0 * sin + dx0 * cos, ds1 * sin + dx1 * cos, obstacle.halfWidth + CAR_HALF_WIDTH)
+    clip(ds0, ds1, halfLength * level + halfWidth * slant + CAR_HALF_LENGTH) &&
+    clip(dx0, dx1, halfWidth * level + halfLength * slant + CAR_HALF_WIDTH) &&
+    clip(ds0 * cos - dx0 * sin, ds1 * cos - dx1 * sin, halfLength + CAR_HALF_LENGTH * level + CAR_HALF_WIDTH * slant) &&
+    clip(ds0 * sin + dx0 * cos, ds1 * sin + dx1 * cos, halfWidth + CAR_HALF_WIDTH * level + CAR_HALF_LENGTH * slant)
   );
 }
 
