@@ -53,6 +53,15 @@ test('pixel ratio is capped by the pixel budget and the device ratio', () => {
   assert.equal(pixelRatioFor(1920 * 1080, 800, 450, 1), 1);
 });
 
+test('medium quality renders a full HD window at native resolution', () => {
+  const events = createEvents();
+  globalThis.window = { innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 1 };
+  const quality = createQuality({ renderer: { shadowMap: {} }, events });
+  events.emit('qualityMode', { mode: 'medium' });
+  assert.equal(quality.settings.pixelRatio, 1);
+  delete globalThis.window;
+});
+
 test('emits quality with updated settings when the rung changes', () => {
   const events = createEvents();
   const quality = createQuality({ renderer: { shadowMap: {} }, events });

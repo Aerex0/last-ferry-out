@@ -1,7 +1,8 @@
+/** Detail is given up before resolution: only the two lowest rungs render below full HD. */
 const RUNGS = [
   {
     level: 'low',
-    maxPixels: 854 * 480,
+    maxPixels: 960 * 540,
     shadowMapSize: 1024,
     reflectionSize: 0,
     particleScale: 0.4,
@@ -10,26 +11,26 @@ const RUNGS = [
   },
   {
     level: 'low',
-    maxPixels: 960 * 540,
+    maxPixels: 1280 * 720,
     shadowMapSize: 1024,
     reflectionSize: 0,
     particleScale: 0.5,
     bloom: true,
-    sceneryDensity: 0.7,
+    sceneryDensity: 0.6,
   },
   {
     level: 'medium',
-    maxPixels: 1024 * 576,
+    maxPixels: 1920 * 1080,
     shadowMapSize: 1024,
     reflectionSize: 256,
-    particleScale: 0.75,
+    particleScale: 0.5,
     bloom: true,
-    sceneryDensity: 0.85,
+    sceneryDensity: 0.6,
   },
   {
     level: 'medium',
-    maxPixels: 1280 * 720,
-    shadowMapSize: 1024,
+    maxPixels: 1920 * 1080,
+    shadowMapSize: 2048,
     reflectionSize: 256,
     particleScale: 0.75,
     bloom: true,
@@ -37,7 +38,7 @@ const RUNGS = [
   },
   {
     level: 'high',
-    maxPixels: 1920 * 1080,
+    maxPixels: 2560 * 1440,
     shadowMapSize: 2048,
     reflectionSize: 512,
     particleScale: 1,
@@ -49,7 +50,7 @@ export const QUALITY_MODES = ['auto', 'low', 'medium', 'high'];
 const MANUAL_RUNG = { low: 1, medium: 3, high: 4 };
 const STORAGE_KEY = 'last-ferry-out.quality';
 const DEFAULT_RUNG = 3;
-const MAX_DEVICE_RATIO = 1.5;
+const MAX_DEVICE_RATIO = 2;
 
 const SLOW_FRAME = 0.0185;
 const FAST_FRAME = 0.0172;
