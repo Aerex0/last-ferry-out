@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EXHAUSTS } from './bodyDetails.js';
 import { WHEELS } from './wheels.js';
 
 const REAR_WHEELS = WHEELS.filter((wheel) => !wheel.front);
@@ -7,9 +8,9 @@ const MIN_SPEED = 8;
 /** carried is the share of the car's speed a particle keeps; the rest is how fast it falls behind. */
 const TRAILS = {
   spray: { kind: 'spray', rate: 220, carried: 0.86, up: 4.5, spread: 2.6, size: 0.6, life: 0.6 },
-  mist: { kind: 'spray', rate: 70, carried: 0.82, up: 1.4, spread: 1, size: 0.22, life: 0.35 },
+  mist: { kind: 'spray', rate: 80, carried: 0.8, up: 1.2, spread: 1.4, size: 0.34, life: 0.35, color: 0x59636d },
   dust: { kind: 'dust', rate: 60, carried: 0.75, up: 1, spread: 1.5, size: 0.4, life: 0.8 },
-  smoke: { kind: 'smoke', rate: 110, carried: 0.8, up: 0.8, spread: 1.2, size: 0.35, life: 0.7 },
+  smoke: { kind: 'smoke', rate: 60, carried: 0.6, up: 0.6, spread: 1, size: 0.26, life: 0.6 },
 };
 
 /** Turns player state into particle bursts at the rear tyres and exhausts. */
@@ -17,7 +18,7 @@ export function createEmitters({ particles, events }, carObject) {
   const position = new THREE.Vector3();
   const velocity = new THREE.Vector3();
   const forward = new THREE.Vector3();
-  const options = { count: 1, spread: 1, size: undefined, life: undefined };
+  const options = { count: 1, spread: 1, size: undefined, life: undefined, color: undefined };
   const budget = new Map();
   let landingForce = 0;
   events.on('land', ({ force }) => {
@@ -26,11 +27,12 @@ export function createEmitters({ particles, events }, carObject) {
 
   const place = (x, y, z) => carObject.localToWorld(position.set(x, y, z));
 
-  const emitAt = (kind, count, spread, size, life) => {
+  const emitAt = (kind, count, spread, size, life, color) => {
     options.count = count;
     options.spread = spread;
     options.size = size;
     options.life = life;
+    options.color = color;
     particles.emit(kind, position, velocity, options);
   };
 
@@ -50,7 +52,7 @@ export function createEmitters({ particles, events }, carObject) {
         place(wheel.x, 0.15, wheel.z + 0.45 + Math.random() * gap);
         velocity.copy(forward).multiplyScalar(player.speed * effect.carried);
         velocity.y = effect.up;
-        emitAt(effect.kind, 1, effect.spread, effect.size, effect.life);
+        emitAt(effect.kind, 1, effect.spread, effect.size, effect.life, effect.color);
       }
     }
   };
@@ -68,9 +70,9 @@ export function createEmitters({ particles, events }, carObject) {
 
   const boostFlames = (dt, player) => {
     const count = take('boost', 130, dt);
-    for (const x of [-0.11, 0.11]) {
+    for (const pipe of EXHAUSTS) {
       for (let i = 0; i < count; i++) {
-        place(x, 0.555, 2.34 + Math.random() * 0.25);
+        place(pipe.x, pipe.y, pipe.z + Math.random() * 0.25);
         velocity.copy(forward).multiplyScalar(player.speed * 0.96);
         emitAt('boost', 1, 0.3, 0.19, 0.09);
       }
