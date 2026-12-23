@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { createSkylineTexture } from './skylineTexture.js';
 
-const RADIUS = 760;
+const RADIUS = 860;
 
 const VERTEX = `
 varying vec3 vDirection;
@@ -16,16 +17,11 @@ uniform vec3 uFog;
 uniform vec3 uSunColor;
 uniform vec3 uSunDirection;
 uniform float uCity;
+uniform float uClear;
 uniform float uTime;
 uniform sampler2D uNoise;
+uniform sampler2D uSkyline;
 varying vec3 vDirection;
-
-float skyline(float angle, float columns, float floorHeight, float rise) {
-  float column = floor(angle * columns);
-  float random = fract(sin(column * 91.7 + columns) * 43758.5453);
-  float notch = step(0.5, fract(angle * columns * 3.0)) * fract(random * 7.0) * 0.012;
-  return floorHeight + random * random * rise + notch;
-}
 
 void main() {
   vec3 ray = normalize(vDirection);
@@ -37,17 +33,24 @@ void main() {
   float high = texture2D(uNoise, plane * 0.23 - vec2(uTime * 0.011, 0.0)).g;
   float cloud = smoothstep(0.42, 0.75, low * 0.7 + high * 0.45);
   float facing = max(dot(ray, uSunDirection), 0.0);
-  vec3 lining = mix(uTop * 0.45, uHorizon * 1.25 + uSunColor * pow(facing, 6.0) * 0.7, high);
+  vec3 lining = mix(uTop * 0.55, uHorizon * 1.25 + uSunColor * pow(facing, 6.0) * 0.7, high);
   colour = mix(colour, lining, cloud * smoothstep(0.02, 0.2, up) * 0.85);
   colour += uSunColor * (pow(facing, 350.0) * 7.0 + pow(facing, 24.0) * 0.55 + pow(facing, 4.0) * 0.14) * (1.0 - cloud * 0.6);
 
   float angle = atan(ray.x, -ray.z) / 6.28318;
-  float far = step(ray.y, skyline(angle, 90.0, 0.02, 0.16));
-  float near = step(ray.y, skyline(angle + 0.37, 56.0, 0.0, 0.12));
-  colour = mix(colour, mix(colour, uFog, 0.55) * 0.9, far * uCity);
-  colour = mix(colour, uFog * 0.72, near * uCity);
+  float rise = up / 0.3;
+  if (rise < 1.0) {
+    vec2 at = vec2(angle * 2.0, rise);
+    vec3 far = textureLod(uSkyline, at, 0.0).rgb;
+    vec3 near = textureLod(uSkyline, vec2(angle * 2.0 + 0.41, rise * 1.35), 0.0).rgb;
+    float haze = smoothstep(0.55, 0.0, rise);
+    vec3 glow = uSunColor * pow(facing, 5.0) * 0.18;
+    colour = mix(colour, mix(uTop * 0.9, uFog, 0.55 + haze * 0.35) + glow, far.r * uCity * uClear * 0.85);
+    colour = mix(colour, mix(uTop * 0.35, uFog * 0.6, 0.45), far.b * uCity * 0.7 * smoothstep(1.0, 0.55, rise));
+    colour = mix(colour, mix(uTop * 0.45, uFog, 0.5 + haze * 0.4) + glow * 0.4, near.g * step(rise, 0.74) * uCity * uClear);
+  }
 
-  colour = mix(uFog, colour, smoothstep(-0.01, 0.13, ray.y));
+  colour = mix(uFog, colour, smoothstep(-0.02, 0.09, ray.y));
   gl_FragColor = vec4(colour, 1.0);
 }`;
 
@@ -59,8 +62,10 @@ export function createSky({ scene, camera, track }, shared) {
     uSunColor: { value: new THREE.Color() },
     uSunDirection: { value: new THREE.Vector3(0, 1, 0) },
     uCity: { value: 1 },
+    uClear: { value: 1 },
     uTime: shared.uTime,
     uNoise: shared.uNoise,
+    uSkyline: { value: createSkylineTexture() },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -85,6 +90,7 @@ export function createSky({ scene, camera, track }, shared) {
     uniforms.uSunColor.value.fromArray(atmosphere.sunColor).multiplyScalar(1 - atmosphere.enclosed);
     uniforms.uSunDirection.value.copy(sunDirection);
     uniforms.uCity.value = 1 - atmosphere.enclosed;
+    uniforms.uClear.value = 1 - atmosphere.rain * 0.65;
   };
 
   return { update };
