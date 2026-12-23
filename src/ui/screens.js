@@ -1,130 +1,82 @@
+import { SIGNALS } from '../input/signals.js';
 import { createElement } from './dom.js';
-import { formatClock, formatDistance } from './format.js';
+import { createPauseMenu } from './pauseMenu.js';
+import { createResultsScreen } from './resultsScreen.js';
+import { loadSettings, saveSettings } from './settings.js';
+import { createTitleScreen } from './titleScreen.js';
 
-const ARM_DELAY = 700;
+const PAUSE_KEYS = ['Escape', 'KeyP'];
+const CONFIRM_KEYS = ['Enter', 'Space'];
 
-const HEADLINES = {
-  escaped: 'Escaped',
-  caught: 'Caught by the collapse',
-  wrecked: 'Wrecked',
-  timeout: 'Out of time',
-};
-
-const CONTROLS = [
-  [['W', 'A', 'S', 'D'], 'Drive and swerve, arrows work too'],
-  [['Space', 'Shift'], 'Boost'],
-  [['X', 'J'], 'Drift'],
-  [['C'], 'Look back'],
-  [['M'], 'Mute'],
-];
-
-const controlRow = ([keys, action]) =>
-  `<div><dt>${keys.map((key) => `<kbd>${key}</kbd>`).join('')}</dt><dd>${action}</dd></div>`;
-
-const TITLE_MARKUP = `
-  <section class="screen title-screen" hidden>
-    <div class="screen-body">
-      <p class="label">The city is coming down</p>
-      <h1>Collapse<br><em>Run</em></h1>
-      <dl class="controls keyboard-only">${CONTROLS.map(controlRow).join('')}</dl>
-      <p class="touch-only touch-help">Drag to steer. Throttle is automatic. Hold BOOST or DRIFT.</p>
-      <button class="button primary" type="button">Start run</button>
-      <p class="hint keyboard-only">Click, Enter or Space to start</p>
-      <dl class="records">
-        <div><dt>Best escape</dt><dd data-field="bestTime"></dd></div>
-        <div><dt>Best distance</dt><dd data-field="bestDistance"></dd></div>
-      </dl>
-    </div>
-  </section>`;
-
-const RESULTS_MARKUP = `
-  <section class="screen results-screen" hidden role="dialog" aria-labelledby="results-headline">
-    <div class="screen-body">
-      <p class="record">New record</p>
-      <h2 id="results-headline"></h2>
-      <dl class="records">
-        <div><dt>Distance</dt><dd data-field="distance"></dd></div>
-        <div><dt>Time</dt><dd data-field="time"></dd></div>
-        <div><dt>Best escape</dt><dd data-field="bestTime"></dd></div>
-        <div><dt>Best distance</dt><dd data-field="bestDistance"></dd></div>
-      </dl>
-      <div class="actions">
-        <button class="button primary retry" type="button">Retry</button>
-        <button class="button keep" type="button">Keep driving</button>
-      </div>
-    </div>
-  </section>`;
-
-const fill = (screen, values) => {
-  for (const [field, text] of Object.entries(values)) {
-    const node = screen.querySelector(`[data-field="${field}"]`);
-    if (node) node.textContent = text;
-  }
-};
-
-const records = (run) => ({
-  bestTime: formatClock(run.bestTime),
-  bestDistance: `${formatDistance(run.bestDistance ?? 0)} m`,
-});
+const PAUSE_BUTTON = '<button class="pause-button" type="button" aria-label="Pause" tabindex="-1"></button>';
 
 export function createScreens(root, { events, run, onStart, onContinue }) {
-  const title = createElement(TITLE_MARKUP);
-  const results = createElement(RESULTS_MARKUP);
-  const retry = results.querySelector('.retry');
-  const keep = results.querySelector('.keep');
-  root.append(title, results);
+  const settings = loadSettings();
+  const togglePause = () => events.emit('togglePause');
 
-  let armed = false;
-  let armTimer = 0;
-
-  const showTitle = () => {
-    fill(title, records(run));
-    title.querySelector('button').focus({ preventScroll: true });
+  const changeSettings = (changes) => {
+    Object.assign(settings, changes);
+    saveSettings(settings);
+    events.emit('settings', { ...settings });
+    pause.showMuted();
   };
 
-  const showResults = () => {
-    results.dataset.outcome = run.outcome;
-    results.querySelector('h2').textContent = HEADLINES[run.outcome] ?? '';
-    results.querySelector('.record').hidden = !run.isRecord;
-    keep.hidden = run.outcome !== 'escaped';
-    fill(results, { ...records(run), distance: `${formatDistance(run.distance)} m`, time: formatClock(run.time) });
-  };
+  const title = createTitleScreen({ run, onStart });
+  const results = createResultsScreen({ run, onStart, onContinue });
+  const pause = createPauseMenu({
+    events,
+    settings,
+    onSettings: changeSettings,
+    onResume: togglePause,
+    onRestart: onStart,
+  });
+  const pauseButton = createElement(PAUSE_BUTTON);
+  pauseButton.addEventListener('click', togglePause);
+  root.append(title.element, results.element, pause.element, pauseButton);
+
+  const screens = { title, over: results, paused: pause };
+  let shown = null;
 
   const show = (phase) => {
     document.documentElement.dataset.phase = phase;
     document.activeElement?.blur?.();
-    title.hidden = phase !== 'title';
-    results.hidden = phase !== 'over';
-    clearTimeout(armTimer);
-    armed = phase === 'title';
-    if (phase === 'title') showTitle();
-    if (phase !== 'over') return;
-    showResults();
-    // Boost is Space: without a pause a held key would skip straight past the results.
-    armTimer = setTimeout(() => {
-      armed = true;
-      (keep.hidden ? retry : keep).focus({ preventScroll: true });
-    }, ARM_DELAY);
+    shown?.hide();
+    shown = screens[phase];
+    shown?.show();
   };
 
-  const act = (action) => {
-    if (armed) action();
+  const confirm = () => {
+    if (run.phase === 'title') onStart();
+    else if (run.phase === 'over') results.restart();
   };
 
-  title.addEventListener('click', () => act(onStart));
-  retry.addEventListener('click', () => act(onStart));
-  keep.addEventListener('click', () => act(onContinue));
+  const restart = () => {
+    if (run.phase === 'paused') onStart();
+    else if (run.phase === 'over') results.restart();
+  };
 
   window.addEventListener('keydown', (event) => {
-    if (run.phase === 'running' || (event.code !== 'Enter' && event.code !== 'Space')) return;
-    const onButton = event.target.closest?.('button');
-    if (event.repeat || !armed) event.preventDefault();
-    else if (!onButton) {
-      event.preventDefault();
-      onStart();
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const onControl = event.target.closest?.('button, input');
+    if (event.repeat) {
+      if (onControl && CONFIRM_KEYS.includes(event.code)) event.preventDefault();
+      return;
     }
+    if (PAUSE_KEYS.includes(event.code)) togglePause();
+    else if (event.code === 'KeyM') changeSettings({ muted: !settings.muted });
+    else if (event.code === 'KeyR') restart();
+    else if (CONFIRM_KEYS.includes(event.code) && !onControl && run.phase !== 'running') {
+      event.preventDefault();
+      confirm();
+    }
+  });
+  window.addEventListener(SIGNALS.pause, togglePause);
+  window.addEventListener(SIGNALS.confirm, () => (run.phase === 'paused' ? togglePause() : confirm()));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && run.phase === 'running') togglePause();
   });
 
   events.on('phase', ({ phase }) => show(phase));
+  events.emit('settings', { ...settings });
   show(run.phase);
 }
