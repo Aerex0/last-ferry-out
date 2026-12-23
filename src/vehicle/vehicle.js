@@ -1,14 +1,20 @@
 import * as THREE from 'three';
-import { CAR } from '../config.js';
+import { CAR, HANDLING } from '../config.js';
 import { clamp, damp } from '../core/math.js';
 import { createCarModel } from './carModel.js';
+import { createDamage } from './damage.js';
 import { createEmitters } from './emitters.js';
 import { createCarLighting } from './lighting.js';
 import { WHEELS } from './wheels.js';
 
+const { visualTravel: VISUAL_TRAVEL } = HANDLING.suspension;
 const MAX_VISUAL_SPIN = 38;
+const LOWEST_BODY = -0.09;
 const REFLECTION_LAYER = 1;
+const ROAD_BUZZ = 0.006;
+const WING = { from: 35, range: 25, travel: 0.055, airbrake: 0.05 };
 
+/** The visible car, posed from the player's chassis transform and wheel states. */
 export function createVehicle(ctx) {
   const model = createCarModel();
   const lighting = createCarLighting();
@@ -20,49 +26,46 @@ export function createVehicle(ctx) {
   ctx.scene.add(object);
 
   const emit = createEmitters(ctx, object);
-  let spin = 0;
-  let previousSpeed = 0;
-  let acceleration = 0;
+  const damage = createDamage(ctx, model);
+  const orientation = new THREE.Quaternion();
+  const attitude = new THREE.Euler(0, 0, 0, 'YXZ');
+  const spins = WHEELS.map(() => 0);
 
-  const poseBody = (dt, player) => {
-    if (dt > 0) {
-      acceleration = damp(acceleration, clamp((player.speed - previousSpeed) / dt, -40, 30), 7, dt);
-    }
-    previousSpeed = player.speed;
-    const pace = clamp(player.speed / 40, 0, 1);
-    const airPitch = player.grounded ? 0 : clamp(player.verticalSpeed * 0.012, -0.08, 0.1);
-    model.body.position.y = player.y - player.compression * 0.075;
-    model.body.rotation.set(
-      clamp(acceleration * 0.0009, -0.035, 0.022) + airPitch,
-      0,
-      (player.steer * 0.028 + player.lateralSpeed * 0.0015) * pace,
-    );
+  const poseBody = (view) => {
+    const { x, y, z, w } = view.orientation;
+    attitude.setFromQuaternion(orientation.set(x, y, z, w));
+    object.position.set(view.position.x, 0, view.position.z);
+    object.rotation.y = attitude.y;
+
+    const pace = view.grounded ? clamp(view.speed / CAR.cruiseSpeed, 0, 1) : 0;
+    const buzz = pace * ROAD_BUZZ * (Math.sin(view.s * 0.9) + Math.sin(view.s * 0.31 + 2));
+    const suspension = (view.position.y - view.y) * VISUAL_TRAVEL + buzz;
+    model.body.position.y = view.y + Math.max(LOWEST_BODY, suspension);
+    model.body.rotation.set(attitude.x * VISUAL_TRAVEL, 0, attitude.z * VISUAL_TRAVEL);
   };
 
-  const poseWheels = (dt, player) => {
-    spin = (spin - Math.min(MAX_VISUAL_SPIN, player.speed / CAR.wheelRadius) * dt) % (Math.PI * 2);
-    const steerAngle = player.drifting ? -player.yaw * 0.9 : -player.steer * 0.22;
-    const droop = player.grounded ? 0 : 0.07;
+  const poseWheels = (dt, view) => {
     for (let i = 0; i < WHEELS.length; i++) {
-      model.wheels.pose(i, CAR.wheelRadius + player.y - droop, steerAngle, spin);
+      const { height, steer, spin } = view.wheels[i];
+      spins[i] = (spins[i] - clamp(spin, -MAX_VISUAL_SPIN, MAX_VISUAL_SPIN) * dt) % (Math.PI * 2);
+      model.wheels.pose(i, height, steer, spins[i]);
     }
     model.wheels.commit();
   };
 
-  const poseWing = (dt, player) => {
-    const raised = clamp((player.speed - 45) / 30, 0, 1) * 0.055 + player.brake * 0.05;
+  const poseWing = (dt, view) => {
+    const raised = clamp((view.speed - WING.from) / WING.range, 0, 1) * WING.travel + view.brake * WING.airbrake;
     model.wing.position.y = damp(model.wing.position.y, raised, 6, dt);
   };
 
-  const update = (dt, player, atmosphere) => {
-    ctx.track.toWorld(player.s, player.x, 0, object.position);
-    object.rotation.y = ctx.track.yaw(player.s) + player.yaw;
-    poseBody(dt, player);
-    poseWheels(dt, player);
-    poseWing(dt, player);
-    model.setBraking(player.brake);
-    lighting.update(player, atmosphere);
-    emit(dt, player, atmosphere);
+  const update = (dt, view, atmosphere) => {
+    poseBody(view);
+    poseWheels(dt, view);
+    poseWing(dt, view);
+    model.setBraking(view.brake);
+    emit(dt, view, atmosphere);
+    damage.update(dt, view);
+    lighting.update(view, atmosphere, model.headlights);
   };
 
   return { object, update };
