@@ -11,6 +11,8 @@ jsDelivr import map in `index.html` (`three`, `three/addons/`). `npm start` serv
   communicate through `player`, `run`, `atmosphere` (plain data passed to `update`) and `events`.
 - Logic that can be tested without WebGL must not import `three` (physics, game rules, spawn rules, track, route).
 - No allocation in per-frame code: reuse scratch vectors, pools and typed arrays.
+- The scene's alpha tells bloom what gives off light (`post/emissiveMask.js`): opaque custom shaders write 2 plus their
+  own light, additive ones their strength, never a constant 1.
 - Tunables live in `src/config.js`, zone looks in `src/world/zones.js`, the route in `src/world/route.js`.
 
 ## Spaces
@@ -59,10 +61,10 @@ Tunnel walls at 9.2. The player is clamped to |x| <= 6.6.
 
 | name | payload | emitted by |
 |---|---|---|
-| `impact` | `{ heavy, s, x, y, strength }` | hazards |
-| `debrisLand` | `{ s, x, size, distance }` | hazards |
+| `impact` | `{ heavy, s, x, y, strength }`, strength 0..1 | hazards |
+| `debrisLand` | `{ s, x, size, distance }`, size is half the width in metres | hazards, world |
 | `nearMiss` | `{ side }` | hazards |
-| `land` | `{ force }` | physics |
+| `land` | `{ force }`, falling speed in m/s, about 5 after a ramp | physics |
 | `gear` | `{ gear }` | physics |
 | `boost` | `{ active }` | physics |
 | `splash` | `{ depth, speed }` | physics, when entering water |
@@ -73,16 +75,27 @@ Tunnel walls at 9.2. The player is clamped to |x| <= 6.6.
 ## Module interfaces
 
 ```
-vehicle/physics.js   createPlayer(); resetPlayer(player); stepPlayer(player, controls, dt, { events });
-                     applyImpact(player, { heavy, side }); launch(player, verticalSpeed)
+vehicle/physics.js   createPlayer(); resetPlayer(player, track); placePlayer(player, track, { s, x, speed, boost });
+                     stepPlayer(player, controls, dt, { track, events });
+                     applyImpact(player, { heavy, side, bite }) with bite 0 (glancing) .. 1 (head-on);
+                     launch(player, verticalSpeed)
+vehicle/playerView.js createPlayerView(player) -> { view, remember(), update(alpha) }, the player between two steps
 vehicle/vehicle.js   createVehicle(ctx) -> { object, update(dt, player, atmosphere) }
 camera/chaseCamera.js createChaseCamera(ctx) -> { update(dt, player, run, input) }
-fx/particles.js      createParticles(ctx) -> { emit(kind, position, velocity, options?), update(dt, atmosphere) }
-                     kinds: smoke, spray, dust, sparks, fire, boost, chunk; position/velocity are world Vector3s,
-                     options { size, life, color, count, spread }
+                     followRig.js springs behind the car, shots.js holds the title, look-back and caught shots,
+                     shake.js adds road vibration and jolts
+fx/particles.js      createParticles(ctx) -> { noise, emit(kind, position, velocity, options?),
+                     setCar(position, lamps, brightness), update(dt, atmosphere) }
+                     kinds: droplet, grit, glass, chunk, mist, smoke, fumes, dust, sparks, fire;
+                     position/velocity are world Vector3s, options { size, life, color, count, spread },
+                     size is the real width in metres
 world/world.js       createWorld(ctx) -> { update(dt, player, run, atmosphere), reset() }
-hazards/hazards.js   createHazards(ctx) -> { update(dt, player, run), reset(), blips }
+hazards/hazards.js   createHazards(ctx) -> { update(dt, player, run), draw(dt, view, run), reset(), blips }
+                     update is the fixed step with spawning and collisions, draw runs once per frame;
                      blips: reused array of { s, x, heavy, active } for the minimap
+hazards/catalog.js   what can stand in the way: size in metres, weight in tonnes, material, lanes it may block
+hazards/materials.js the look of every hazard: SURFACES per part, one weathered material for all of them
+hazards/partPool.js  createPartPool(scene, meshes, material) -> { bounds, begin(), add(name, matrix, color), end() }
 hazards/collapseWave.js createCollapseWave(ctx) -> { update(dt, player, run, atmosphere) }
 game/game.js         createGame(ctx) -> { run, start(player), continueRun(player), controls(input), update(dt, player) }
                      controls() returns the input, or neutral controls when not running
