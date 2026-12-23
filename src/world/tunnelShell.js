@@ -1,27 +1,25 @@
 import * as THREE from 'three';
-import { ROAD, VIEW } from '../config.js';
+import { VIEW } from '../config.js';
 import { createRibbon } from './ribbon.js';
 import { legAt } from './route.js';
-import { GAP_SPACING } from './scenery/tunnel.js';
+import { GAP_SPACING } from './roadLayout.js';
+import { SURFACE_PARS } from './surfaces.js';
+import { SECTION } from './tunnelSection.js';
 
 const SEGMENTS = 15;
-const WALL = ROAD.tunnelWall;
-const HALF_SECTION = [[WALL, 0], [WALL, 1.1], [WALL, 4.2], [8.4, 5.8], [6.4, 6.9], [3, 7.3], [0, 7.4]];
-const SECTION = [...HALF_SECTION.map(([x, y]) => [-x, y]), ...HALF_SECTION.slice(0, -1).reverse()];
-
 const PARS = `
 varying vec4 vShell;
 varying float vHeight;
-uniform sampler2D uNoise;
 uniform float uTime;
-vec3 shellLight;`;
+vec3 shellLight;
+${SURFACE_PARS}`;
 
-// vShell: x across the tunnel, s along the route.
+// vShell: x across the tunnel, s along the route, metres along the wall and vault.
 const SURFACE = `
 {
   float x = vShell.x;
   float s = vShell.y;
-  float around = x + vHeight;
+  float around = vShell.z;
   vec4 broad = texture2D(uNoise, vec2(around, s) / 29.0);
   vec4 fine = texture2D(uNoise, vec2(around, s) / 5.0);
 
@@ -31,12 +29,9 @@ const SURFACE = `
   if (vHeight > 5.5 && torn < 1.0) discard;
 
   float tiled = 1.0 - smoothstep(3.9, 4.1, vHeight);
-  vec2 tiles = vec2(s / 0.6, vHeight / 0.3);
-  vec2 joint = smoothstep(vec2(0.0), fwidth(tiles) * 1.5 + 0.04, 0.5 - abs(fract(tiles) - 0.5));
-  vec3 ceramic = vec3(0.2, 0.25, 0.23) * mix(0.45, 1.0, joint.x * joint.y) * (0.6 + broad.r * 0.7);
   float panel = smoothstep(0.0, fwidth(s / 6.0) + 0.006, 0.5 - abs(fract(s / 6.0) - 0.5));
-  vec3 concrete = vec3(0.09, 0.095, 0.095) * (0.5 + fine.b * 0.5 + broad.g * 0.6) * mix(0.35, 1.0, panel);
-  vec3 colour = mix(concrete, ceramic, tiled);
+  vec3 concrete = concreteSurface(vec2(around, s), broad.g).colour * 0.36 * mix(0.35, 1.0, panel);
+  vec3 colour = mix(concrete, liningSurface(vec2(s, vHeight), broad.r).colour, tiled);
   colour = mix(colour, vec3(0.55, 0.33, 0.03), step(vHeight, 1.1) * step(0.75, vHeight) * step(0.5, fract((s + vHeight) / 2.4)));
   colour *= 1.0 - (1.0 - fine.a) * smoothstep(0.52, 0.72, broad.r) * 0.7;
   colour *= 0.55 + 0.45 * smoothstep(0.35, 0.65, texture2D(uNoise, vec2(s / 3.0, vHeight / 40.0)).g);
@@ -46,13 +41,14 @@ const SURFACE = `
   float tube = mod(s, 8.0);
   tube = min(tube, 8.0 - tube);
   float near = smoothstep(5.0, 0.0, length(vec2(tube * 0.9, abs(x) - 5.4) + vec2(0.0, (7.0 - vHeight) * 0.75)));
-  shellLight = colour * vec3(0.6, 0.95, 0.9) * (0.35 + near * near * 6.0);
+  float beam = smoothstep(2.6, 0.7, torn) * step(4.0, vHeight) + smoothstep(9.0, 1.0, abs(mod(s, ${GAP_SPACING}.0) - ${GAP_SPACING / 2}.0)) * 0.12;
+  shellLight = colour * vec3(0.55, 0.95, 0.88) * (0.22 + near * near * 5.0) + colour * vec3(0.8, 0.95, 1.0) * beam * 1.6;
 }`;
 
-function createMaterial({ uNoise, uTime }) {
+function createMaterial({ uNoise, uTime, uGrain, uSharp }) {
   const material = new THREE.MeshStandardMaterial({ roughness: 0.55, side: THREE.DoubleSide, envMapIntensity: 0.2 });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uNoise, uTime });
+    Object.assign(shader.uniforms, { uNoise, uTime, uGrain, uSharp });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aShell;\nvarying vec4 vShell;\nvarying float vHeight;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvShell = aShell;\nvHeight = position.y;');
@@ -65,7 +61,11 @@ function createMaterial({ uNoise, uTime }) {
 }
 
 export function createTunnelShell(track, uniforms) {
-  const profile = SECTION.map(([x, y]) => ({ x, y, u: x }));
+  let around = 0;
+  const profile = SECTION.map(([x, y], i) => {
+    if (i > 0) around += Math.hypot(x - SECTION[i - 1][0], y - SECTION[i - 1][1]);
+    return { x, y, u: x, around };
+  });
   const ribbon = createRibbon(track, profile, SEGMENTS, createMaterial(uniforms), 'aShell');
   ribbon.mesh.receiveShadow = false;
   const row = { s: 0, z: 0, w: 0 };
