@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { read as readTexture } from 'three/addons/libs/ktx-parse.module.js';
 import { download, listFiles } from '../src/assets/download.js';
 import { GROUPS } from '../src/assets/groups.js';
 import { DECALS, FACADES, MODELS, SKIES, SURFACES } from '../src/assets/manifest.js';
@@ -22,14 +23,28 @@ const listFolder = (folder) =>
     .filter((item) => item.isFile())
     .map((item) => relative(folder, join(item.parentPath, item.name)).split(sep).join('/'));
 
-test('the assets folder holds exactly the files of the manifest, at the sizes it states', () => {
-  assert.deepEqual(listFolder(ROOT).filter((url) => url !== 'CREDITS.md').sort(), files.map(({ url }) => url).sort());
-  for (const { url, bytes } of files) assert.equal(statSync(join(ROOT, url)).size, bytes, url);
+test('the assets folder holds exactly the files of the manifest and their small versions, at the sizes it states', () => {
+  const expected = files.flatMap(({ url, bytes, small }) => [[url, bytes], ...(small ? [[`small/${url}`, small]] : [])]);
+  assert.deepEqual(listFolder(ROOT).filter((url) => url !== 'CREDITS.md').sort(), expected.map(([url]) => url).sort());
+  for (const [url, bytes] of expected) assert.equal(statSync(join(ROOT, url)).size, bytes, url);
+});
+
+test('every texture with mip levels has a small version, which is the same without its finest level', () => {
+  const open = (url) => readTexture(readFileSync(join(ROOT, url)));
+  for (const { url, small } of files.filter((file) => file.url.endsWith('.ktx2'))) {
+    const texture = open(url);
+    assert.equal(Boolean(small), texture.levels.length > 1, url);
+    if (!small) continue;
+    const half = open(`small/${url}`);
+    assert.deepEqual([half.pixelWidth, half.pixelHeight], [texture.pixelWidth / 2, texture.pixelHeight / 2], url);
+    assert.deepEqual(half.levels.map(({ levelData }) => levelData.length), texture.levels.slice(1).map(({ levelData }) => levelData.length), url);
+    assert.ok(Buffer.from(half.levels[0].levelData).equals(Buffer.from(texture.levels[1].levelData)), url);
+  }
 });
 
 test('the assets stay small enough to publish', () => {
   for (const { url, bytes } of files) assert.ok(bytes < 20 * MEGABYTE, `${url} has ${bytes} bytes`);
-  const total = files.reduce((sum, { bytes }) => sum + bytes, 0);
+  const total = files.reduce((sum, { bytes, small = 0 }) => sum + bytes + small, 0);
   assert.ok(total < 120 * MEGABYTE, `${total} bytes in all`);
 });
 
@@ -69,13 +84,33 @@ test('every asset is listed in the credits', () => {
   }
 });
 
-test('a download reports its progress and names the file that is missing', async (context) => {
-  const fetchMock = context.mock.method(globalThis, 'fetch', async () => new Response(new Uint8Array(5000)));
+const answers = (context, ...responses) => context.mock.method(globalThis, 'fetch', async () => responses.length > 1 ? responses.shift()() : responses[0]());
+const file = (bytes) => () => new Response(new Uint8Array(bytes));
+
+test('a download reports its progress', async (context) => {
+  answers(context, file(5000));
   let received = 0;
-  const buffer = await download('assets/some.ktx2', (count) => { received += count; });
+  const buffer = await download('assets/some.ktx2', 5000, (count) => { received += count; });
   assert.deepEqual([buffer.byteLength, received], [5000, 5000]);
-  fetchMock.mock.mockImplementation(async () => new Response('', { status: 404 }));
-  await assert.rejects(download('assets/some.ktx2', () => {}), /assets\/some\.ktx2 \(404\)/);
-  fetchMock.mock.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
-  await assert.rejects(download('assets/some.ktx2', () => {}), /Could not reach assets\/some\.ktx2/);
+});
+
+test('a download is tried again and takes back what a broken attempt had reported', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  answers(context, () => { throw new TypeError('Failed to fetch'); }, file(2000), file(5000));
+  let received = 0;
+  const pending = download('assets/some.ktx2', 5000, (count) => { received += count; });
+  for (let i = 0; i < 20; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+    context.mock.timers.tick(1000);
+  }
+  assert.equal((await pending).byteLength, 5000);
+  assert.equal(received, 5000);
+});
+
+test('a download gives up in the end and names the file and the reason', async (context) => {
+  const aborted = AbortSignal.abort();
+  answers(context, () => new Response('', { status: 404 }));
+  await assert.rejects(download('assets/some.ktx2', 10, () => {}, aborted), /assets\/some\.ktx2: the server answered 404/);
+  answers(context, file(4));
+  await assert.rejects(download('assets/some.ktx2', 10, () => {}, aborted), /ended after 4 of 10 bytes/);
 });
