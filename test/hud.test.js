@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatClock, formatCountdown, formatDistance, litTicks, routeProgress, toKmh, waypointStops } from '../src/ui/format.js';
-import { LAP_LENGTH, LEGS } from '../src/world/route.js';
+import { formatClock, formatCountdown, formatDistance, litTicks, toKmh, waypointStops } from '../src/ui/format.js';
+import { FINISH_LINE, LEGS } from '../src/world/route.js';
 
 test('speed converts to whole km/h and never goes negative', () => {
   assert.equal(toKmh(72), 259);
@@ -25,11 +25,9 @@ test('countdown gains tenths below ten seconds', () => {
   assert.equal(formatCountdown(-1), '0.0');
 });
 
-test('route progress and waypoints are placed by distance and wrap per lap', () => {
-  assert.equal(routeProgress(0), 0);
-  assert.equal(routeProgress(LAP_LENGTH / 2), 0.5);
-  assert.equal(routeProgress(LAP_LENGTH), 0);
-  assert.equal(waypointStops()[0], LEGS[0].length / LAP_LENGTH);
+test('waypoints sit on the route bar by distance, the last one at its end', () => {
+  assert.equal(waypointStops().length, LEGS.length);
+  assert.equal(waypointStops()[0], LEGS[0].length / FINISH_LINE);
   assert.equal(waypointStops().at(-1), 1);
 });
 

@@ -17,7 +17,7 @@ const MARKUP = `
   <section class="screen title-screen" hidden>
     <div class="screen-body">
       <p class="label">The city is coming down</p>
-      <h1>Last<br>Ferry <em>Out</em></h1>
+      <h1 class="game-name">Last<br>Ferry <em>Out</em></h1>
       <dl class="controls keyboard-only">${CONTROLS.map(controlRow).join('')}</dl>
       <p class="touch-only touch-help">Slide your thumb to steer. Throttle is automatic. Hold BOOST or DRIFT.</p>
       <button class="button primary" type="button">Start run</button>
@@ -37,6 +37,7 @@ export function createTitleScreen({ run, onStart }) {
     element,
     show() {
       element.hidden = false;
+      element.querySelector('.records').hidden = !run.bestTime && !run.bestDistance;
       fillFields(element, recordFields(run));
       element.querySelector('button').focus({ preventScroll: true });
     },

@@ -1,4 +1,4 @@
-import { LAP_LENGTH, LEGS } from '../world/route.js';
+import { CHECKPOINTS, FINISH_LINE } from '../world/route.js';
 
 export const toKmh = (metresPerSecond) => Math.round(Math.max(0, metresPerSecond) * 3.6);
 
@@ -20,13 +20,7 @@ export function formatCountdown(seconds) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
-/** 0..1 along the lap by distance. */
-export const routeProgress = (s) => (Math.max(0, s) % LAP_LENGTH) / LAP_LENGTH;
-
-/** Where each leg's waypoint sits on the same 0..1 line. */
-export const waypointStops = () => {
-  let end = 0;
-  return LEGS.map((leg) => (end += leg.length) / LAP_LENGTH);
-};
+/** Where the waypoints sit on a line that is as long as the escape, 0..1. */
+export const waypointStops = () => CHECKPOINTS.map((at) => at / FINISH_LINE);
 
 export const litTicks = (rpm, count) => Math.round(Math.min(1, Math.max(0, rpm)) * count);

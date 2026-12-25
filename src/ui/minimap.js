@@ -24,15 +24,13 @@ export function createMinimap(track) {
   let cos = 1;
   let sin = 0;
   let sinceDraw = REDRAW_INTERVAL;
-  let pixels = 0;
 
   const resize = () => {
-    const next = Math.round(element.clientWidth * Math.min(2, window.devicePixelRatio || 1));
-    if (!next || next === pixels) return;
-    pixels = next;
+    const pixels = Math.round(element.clientWidth * Math.min(2, window.devicePixelRatio || 1));
     element.width = element.height = pixels;
     context.setTransform(pixels / SIZE, 0, 0, pixels / SIZE, 0, 0);
   };
+  new ResizeObserver(resize).observe(element);
 
   const project = (s, x) => {
     track.toWorld(s, x, 0, world);
@@ -141,7 +139,6 @@ export function createMinimap(track) {
       sinceDraw += dt;
       if (sinceDraw < REDRAW_INTERVAL) return;
       sinceDraw = 0;
-      resize();
       const routeYaw = track.yaw(view.s);
       cos = Math.cos(routeYaw);
       sin = Math.sin(routeYaw);

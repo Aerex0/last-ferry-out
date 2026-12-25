@@ -1,6 +1,6 @@
-import { LEGS, legAt } from '../world/route.js';
+import { LEGS, routeProgress, stageAt } from '../world/route.js';
 import { createElement, onChange, textBinding } from './dom.js';
-import { formatCountdown, formatDistance, routeProgress, waypointStops } from './format.js';
+import { formatCountdown, formatDistance, waypointStops } from './format.js';
 import { icon } from './icons.js';
 
 const URGENT_SECONDS = 10;
@@ -61,15 +61,15 @@ export function createBanner(events) {
     bonus.classList.add('show');
   });
 
-  let current = legAt(0);
+  let stage = stageAt(0);
 
   return {
     element,
     update(player, run) {
-      if (player.s >= current.end || player.s < current.start) current = legAt(player.s);
-      setName(current.leg.name);
-      setPassed(current.index % LEGS.length);
-      setDistance(Math.round(current.end - player.s));
+      if (player.s >= stage.end || player.s < stage.start) stage = stageAt(player.s);
+      setName(stage.leg.name);
+      setPassed(stage.index);
+      setDistance(Math.round(stage.end - player.s));
       setProgress(Math.round(routeProgress(player.s) * 1000));
       setTimer(formatCountdown(run.timer));
       setUrgent(run.timer < URGENT_SECONDS);

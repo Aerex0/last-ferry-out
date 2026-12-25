@@ -21,7 +21,7 @@ const MARKUP = `
         <div><dt>Survived</dt><dd data-field="time"></dd></div>
         <div><dt>Checkpoints</dt><dd data-field="checkpoints"></dd></div>
         <div><dt>Best escape</dt><dd data-field="bestTime"></dd></div>
-        <div><dt>Best distance</dt><dd data-field="bestDistance"></dd></div>
+        <div class="best-distance"><dt>Best distance</dt><dd data-field="bestDistance"></dd></div>
       </dl>
       <div class="actions">
         <button class="button primary retry" type="button">Retry</button>
@@ -31,8 +31,8 @@ const MARKUP = `
     </div>
   </section>`;
 
-/** Appears after the slow-motion beat when caught, and ignores input briefly so a held key cannot skip it. */
-export function createResultsScreen({ run, onStart, onContinue }) {
+/** Appears after the slow-motion beat when caught and once the car stands after an escape. Ignores input briefly so a held key cannot skip it. */
+export function createResultsScreen({ run, events, onStart, onContinue }) {
   const element = createElement(MARKUP);
   const retry = element.querySelector('.retry');
   const keep = element.querySelector('.keep');
@@ -61,13 +61,14 @@ export function createResultsScreen({ run, onStart, onContinue }) {
     }, ARM_DELAY);
   };
 
+  events.on('arrive', reveal);
+
   return {
     element,
     restart,
     show() {
-      const delay = run.outcome === 'caught' ? RULES.slowMotionSeconds * 1000 : 0;
-      if (delay) timer = setTimeout(reveal, delay);
-      else reveal();
+      if (run.outcome === 'caught') timer = setTimeout(reveal, RULES.slowMotionSeconds * 1000);
+      else if (run.outcome === 'timeout') reveal();
     },
     hide() {
       clearTimeout(timer);
