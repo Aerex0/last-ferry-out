@@ -45,7 +45,7 @@ function drawTower(context, random, x, width, height) {
     polygon(context, [[x, 0], ...dome, [x + width, 0]]);
     context.fillRect(x + width / 2 - 1, HEIGHT - height * 0.88 - width * 0.35 - 9, 2, 10);
   } else {
-    const slump = (random() < 0.5 ? -1 : 1) * height * (0.15 + random() * 0.25);
+    const slump = (random() < 0.5 ? -1 : 1) * height * (0.05 + random() * 0.09);
     const top = ragged(random, x + slump, width, height, 0.2, 5);
     polygon(context, [[x, 0], ...top, [x + width, 0]]);
   }
@@ -78,19 +78,27 @@ function drawPlumes(context, random) {
   }
 }
 
-/** Painted panorama: r = far towers, g = nearer ruins, b = smoke columns. */
+/** How high the hills behind the city rise at every column, 0 to 1: broad backs with a ragged line of trees. */
+function hillRidge(random) {
+  const waves = [[2, 0.2], [3, 0.16], [5, 0.12], [9, 0.05], [17, 0.025], [61, 0.008], [173, 0.006], [331, 0.005]].map(([cycles, height]) => ({ cycles, height, phase: random() * 6.28 }));
+  return Array.from({ length: WIDTH }, (_, x) =>
+    waves.reduce((sum, { cycles, height, phase }) => sum + height * Math.sin((x / WIDTH) * Math.PI * 2 * cycles + phase), 0.5));
+}
+
+/** Painted panorama: r = far towers, g = nearer ruins, b = smoke columns, a = height of the hills, the same in every row. */
 export function createSkylineTexture() {
   const random = createRandom(29);
   const layers = [createLayer(), createLayer(), createLayer()];
-  drawSkyline(layers[0], random, { low: 34, high: 235, narrow: 12, wide: 38, gap: 12 });
-  drawSkyline(layers[1], random, { low: 20, high: 130, narrow: 22, wide: 66, gap: 40 });
+  drawSkyline(layers[0], random, { low: 34, high: 235, narrow: 7, wide: 21, gap: 9 });
+  drawSkyline(layers[1], random, { low: 14, high: 112, narrow: 9, wide: 27, gap: 22 });
   drawPlumes(layers[2], random);
+  const ridge = hillRidge(random);
   const pixels = layers.map((context) => context.getImageData(0, 0, WIDTH, HEIGHT).data);
   const data = new Uint8Array(WIDTH * HEIGHT * 4);
   for (let y = 0; y < HEIGHT; y++) {
     for (let x = 0; x < WIDTH; x++) {
       const from = ((HEIGHT - 1 - y) * WIDTH + x) * 4;
-      data.set([pixels[0][from], pixels[1][from], pixels[2][from], 255], (y * WIDTH + x) * 4);
+      data.set([pixels[0][from], pixels[1][from], pixels[2][from], ridge[x] * 255], (y * WIDTH + x) * 4);
     }
   }
   const texture = new THREE.DataTexture(data, WIDTH, HEIGHT);
