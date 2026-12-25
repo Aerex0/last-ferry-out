@@ -1,22 +1,31 @@
 import { lerp } from '../core/math.js';
 
 /**
- * The single time-of-run timeline. `at` is the lap position in metres; sun and sky are
- * interpolated between keys, so the light keeps moving inside every zone.
+ * The single time-of-run timeline. `at` is the lap position in metres; sun and sky are interpolated between keys, so the
+ * light keeps moving inside every zone. `sky` names the photo overhead, which cross-fades between keys that differ;
+ * `skyTop` and `skyHorizon` are its colours: `skyTop` lights whatever faces up, and both stand in for a photo that is not there yet.
  */
 const KEYS = [
-  { at: 0, sunElevation: 0.95, sunAzimuth: 0.75, sunIntensity: 2.8, sunColor: [0.95, 0.97, 1.0], skyTop: [0.33, 0.4, 0.47], skyHorizon: [0.72, 0.79, 0.85] },
-  { at: 1100, sunElevation: 0.8, sunAzimuth: 0.55, sunIntensity: 3.3, sunColor: [1.0, 0.97, 0.92], skyTop: [0.31, 0.38, 0.45], skyHorizon: [0.74, 0.78, 0.81] },
-  { at: 1700, sunElevation: 0.7, sunAzimuth: 0.3, sunIntensity: 3.2, sunColor: [1.0, 0.93, 0.82], skyTop: [0.3, 0.34, 0.39], skyHorizon: [0.74, 0.74, 0.71] },
-  { at: 3000, sunElevation: 0.36, sunAzimuth: -0.42, sunIntensity: 4.2, sunColor: [1.0, 0.73, 0.42], skyTop: [0.27, 0.27, 0.29], skyHorizon: [1.0, 0.68, 0.36] },
-  { at: 4300, sunElevation: 0.24, sunAzimuth: -0.5, sunIntensity: 4.6, sunColor: [1.0, 0.64, 0.31], skyTop: [0.24, 0.2, 0.22], skyHorizon: [1.05, 0.58, 0.25] },
-  { at: 5200, sunElevation: 0.15, sunAzimuth: -0.42, sunIntensity: 4.8, sunColor: [1.0, 0.5, 0.22], skyTop: [0.12, 0.13, 0.2], skyHorizon: [0.98, 0.42, 0.2] },
-  { at: 6250, sunElevation: 0.1, sunAzimuth: -0.36, sunIntensity: 4.2, sunColor: [1.0, 0.42, 0.18], skyTop: [0.09, 0.1, 0.18], skyHorizon: [0.9, 0.34, 0.19] },
-  { at: 6470, sunElevation: 0.12, sunAzimuth: -0.3, sunIntensity: 0.4, sunColor: [0.95, 0.6, 0.45], skyTop: [0.13, 0.16, 0.23], skyHorizon: [0.62, 0.48, 0.44] },
-  { at: 6530, sunElevation: 0.95, sunAzimuth: 0.75, sunIntensity: 0.4, sunColor: [0.86, 0.9, 1.0], skyTop: [0.28, 0.34, 0.41], skyHorizon: [0.68, 0.72, 0.76] },
+  { at: 0, sky: 'downtown', skyExposure: 0.4, sunElevation: 0.42, sunAzimuth: 0.52, sunIntensity: 7.4, sunColor: [1.0, 0.7, 0.4], skyTop: [0.6, 0.7, 0.86], skyHorizon: [0.42, 0.43, 0.46] },
+  { at: 1100, sky: 'downtown', skyExposure: 0.4, sunElevation: 0.38, sunAzimuth: 0.46, sunIntensity: 7.8, sunColor: [1.0, 0.69, 0.38], skyTop: [0.6, 0.69, 0.84], skyHorizon: [0.44, 0.43, 0.44] },
+  { at: 1700, sky: 'downtown', skyExposure: 0.4, sunElevation: 0.36, sunAzimuth: 0.4, sunIntensity: 7.8, sunColor: [1.0, 0.68, 0.36], skyTop: [0.6, 0.67, 0.8], skyHorizon: [0.46, 0.43, 0.41] },
+  { at: 2480, sky: 'downtown', skyExposure: 0.4, sunElevation: 0.4, sunAzimuth: 0.45, sunIntensity: 7.8, sunColor: [1.0, 0.72, 0.42], skyTop: [0.6, 0.67, 0.8], skyHorizon: [0.46, 0.43, 0.41] },
+  { at: 2710, sky: 'downtown', skyExposure: 0.4, sunElevation: 0.4, sunAzimuth: 0.45, sunIntensity: 7.8, sunColor: [1.0, 0.72, 0.42], skyTop: [0.6, 0.67, 0.8], skyHorizon: [0.46, 0.43, 0.41] },
+  { at: 2880, sky: 'boulevard', skyExposure: 0.34, sunElevation: 0.36, sunAzimuth: -0.42, sunIntensity: 4.4, sunColor: [1.0, 0.84, 0.6], skyTop: [0.62, 0.47, 0.32], skyHorizon: [0.74, 0.54, 0.36] },
+  { at: 3000, sky: 'boulevard', skyExposure: 0.34, sunElevation: 0.36, sunAzimuth: -0.42, sunIntensity: 4.4, sunColor: [1.0, 0.84, 0.6], skyTop: [0.62, 0.47, 0.32], skyHorizon: [0.74, 0.54, 0.36] },
+  { at: 4300, sky: 'boulevard', skyExposure: 0.33, sunElevation: 0.24, sunAzimuth: -0.5, sunIntensity: 4.8, sunColor: [1.0, 0.76, 0.47], skyTop: [0.58, 0.42, 0.28], skyHorizon: [0.74, 0.5, 0.3] },
+  { at: 5100, sky: 'harbor', skyExposure: 0.26, sunElevation: 0.15, sunAzimuth: -0.42, sunIntensity: 4.8, sunColor: [1.0, 0.55, 0.25], skyTop: [0.34, 0.28, 0.33], skyHorizon: [0.8, 0.45, 0.24] },
+  { at: 6080, sky: 'harbor', skyExposure: 0.225, sunElevation: 0.105, sunAzimuth: -0.42, sunIntensity: 4.3, sunColor: [1.0, 0.47, 0.21], skyTop: [0.28, 0.23, 0.29], skyHorizon: [0.71, 0.37, 0.21] },
+  { at: 6440, sky: 'harbor', skyExposure: 0.22, sunElevation: 0.1, sunAzimuth: -0.42, sunIntensity: 4.2, sunColor: [1.0, 0.46, 0.2], skyTop: [0.27, 0.22, 0.29], skyHorizon: [0.7, 0.36, 0.2] },
+  { at: 6460, sky: 'harbor', skyExposure: 0.22, sunElevation: 0.1, sunAzimuth: -0.42, sunIntensity: 2, sunColor: [1.0, 0.46, 0.2], skyTop: [0.27, 0.22, 0.29], skyHorizon: [0.7, 0.36, 0.2] },
+  { at: 6486, sky: 'harbor', skyExposure: 0.22, sunElevation: 0.1, sunAzimuth: -0.42, sunIntensity: 0.6, sunColor: [1.0, 0.46, 0.2], skyTop: [0.27, 0.22, 0.29], skyHorizon: [0.7, 0.36, 0.2] },
+  { at: 6540, sky: 'downtown', skyExposure: 0.4, sunElevation: 0.42, sunAzimuth: 0.52, sunIntensity: 0.6, sunColor: [1.0, 0.7, 0.4], skyTop: [0.6, 0.7, 0.86], skyHorizon: [0.42, 0.43, 0.46] },
+  { at: 6548, sky: 'downtown', skyExposure: 0.4, sunElevation: 0.42, sunAzimuth: 0.52, sunIntensity: 1, sunColor: [1.0, 0.7, 0.4], skyTop: [0.6, 0.7, 0.86], skyHorizon: [0.42, 0.43, 0.46] },
+  { at: 6566, sky: 'downtown', skyExposure: 0.4, sunElevation: 0.42, sunAzimuth: 0.52, sunIntensity: 2, sunColor: [1.0, 0.7, 0.4], skyTop: [0.6, 0.7, 0.86], skyHorizon: [0.42, 0.43, 0.46] },
+  { at: 6584, sky: 'downtown', skyExposure: 0.4, sunElevation: 0.42, sunAzimuth: 0.52, sunIntensity: 4, sunColor: [1.0, 0.7, 0.4], skyTop: [0.6, 0.7, 0.86], skyHorizon: [0.42, 0.43, 0.46] },
 ];
 
-const DAYLIGHT_FIELDS = Object.keys(KEYS[0]).filter((key) => key !== 'at');
+const DAYLIGHT_FIELDS = Object.keys(KEYS[0]).filter((key) => key !== 'at' && key !== 'sky');
 
 /** Writes the sun and sky for lap position `lapS` into target, reusing its arrays. */
 export function sampleDaylight(lapS, lapLength, target) {
@@ -34,5 +43,8 @@ export function sampleDaylight(lapS, lapLength, target) {
       target[field] = lerp(from[field], to[field], t);
     }
   }
+  target.sky = from.sky;
+  target.nextSky = to.sky;
+  target.skyBlend = from.sky === to.sky ? 0 : t;
   return target;
 }
