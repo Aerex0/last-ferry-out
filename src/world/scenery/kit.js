@@ -1,18 +1,17 @@
 import * as THREE from 'three';
-import { createRandom } from '../../core/math.js';
-import { box, merge, paint } from '../geometry.js';
-import { fracturedStone } from '../organic.js';
 import * as shapes from './kitGeometry.js';
+import { RUBBLE_SHAPES } from './scannedShapes.js';
 
 const PROP = { aPower: 1 };
 const BILLBOARD = { aInfo: 4 };
 const SMOKE_PUFFS = 6;
 const colour = new THREE.Color();
 
-const stone = (seed, points) => paint(fracturedStone(createRandom(seed), [2, 1.5, 2], points), '#ffffff');
+/** A prop made of scanned models, with the options of any other kind. */
+export const scanned = (models, scan, perChunk, options = {}) => ({ scan, perChunk, material: models.materialFor(scan[0][0]), receiveShadow: true, ...options });
 
 /** Kinds shared by several zones. */
-export function kitKinds({ materials }) {
+export function kitKinds({ materials, models }) {
   const prop = (geometry, perChunk, options = {}) => ({
     geometry,
     perChunk,
@@ -28,19 +27,17 @@ export function kitKinds({ materials }) {
     unbounded: true,
     ...options,
   });
-  const rubble = { material: materials.rubble, receiveShadow: true };
-  const mounds = {};
-  for (const [name, seed] of [['moundA', 3], ['moundB', 8]]) {
-    mounds[name] = prop(shapes.debrisMound(seed, 56), 12, { ...rubble, nearOnly: true });
-    mounds[`${name}Far`] = prop(shapes.debrisMound(seed, 16), 12, { ...rubble, castShadow: true, coarse: true });
-  }
   return {
-    heap: prop(shapes.debrisMound(5, 22), 14, { ...rubble, castShadow: true }),
-    lamp: prop(shapes.streetLamp(), 6, { castShadow: true }),
+    moundA: scanned(models, RUBBLE_SHAPES.moundA, 12, { castShadow: true }),
+    moundB: scanned(models, RUBBLE_SHAPES.moundB, 12, { castShadow: true }),
+    heap: scanned(models, RUBBLE_SHAPES.heap, 18, { castShadow: true }),
+    pile: scanned(models, RUBBLE_SHAPES.pile, 10, { castShadow: true }),
+    chunks: scanned(models, RUBBLE_SHAPES.chunks, 16, { nearOnly: true }),
+    slab: scanned(models, RUBBLE_SHAPES.slab, 16, { castShadow: true }),
+    litter: scanned(models, RUBBLE_SHAPES.litter, 3, { nearOnly: true }),
+    rods: prop(shapes.bentRods(), 14, { nearOnly: true }),
+    lamp: prop(shapes.streetLamp(), 6, { castShadow: true, reflected: true }),
     trafficLight: prop(shapes.trafficLight(), 2, { reflected: true }),
-    block: prop(merge([box(1, 1, 1, 0, 0.5, 0, '#ffffff')]), 24, { receiveShadow: true }),
-    rubble: prop(stone(3, 10), 50, { ...rubble, nearOnly: true }),
-    ...mounds,
     contact: {
       geometry: new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
       material: materials.contact,
@@ -48,10 +45,7 @@ export function kitKinds({ materials }) {
       nearOnly: true,
       renderOrder: 1,
     },
-    litter: prop(shapes.litter(), 3, { ...rubble, nearOnly: true }),
-    boulder: prop(stone(11, 26), 14, { ...rubble, castShadow: true }),
-    strip: prop(merge([box(1, 1, 1, 0, 0.5, 0, '#ffffff', 1)]), 20, { reflected: true }),
-    smoke: billboard(materials.smoke, 18, { renderOrder: 3 }),
+    smoke: billboard(materials.smoke, 28, { renderOrder: 3 }),
     flame: billboard(materials.flame, 8, { renderOrder: 4, reflected: true }),
     glow: billboard(materials.glow, 30, { renderOrder: 5, reflected: true }),
   };
@@ -90,26 +84,13 @@ export function addFire(chunk, place, size, facadeS = 0) {
   chunk.fire(place, size);
 }
 
+/** A knee-high pile with loose pieces around it; `radius` in metres. */
 export function addRubblePile(chunk, s, x, radius, hex) {
   const { random } = chunk;
-  for (let i = 0; i < 6; i++) {
-    const size = radius * (0.2 + random() * 0.45);
-    chunk.add(
-      i < 2 ? 'boulder' : 'rubble',
-      {
-        s: s + (random() - 0.5) * radius * 2.5,
-        x: x + (random() - 0.5) * radius * 1.2,
-        y: size * 0.3,
-        yaw: random() * 6,
-        roll: random() - 0.5,
-        sx: size,
-        sy: size,
-        sz: size,
-      },
-      colour.set(hex).multiplyScalar(0.6 + random() * 0.7),
-      [1],
-    );
-  }
+  colour.set(hex).multiplyScalar(0.85 + random() * 0.3);
+  const size = radius * 0.62;
+  chunk.add('pile', { s, x, yaw: random() * 6, sx: size, sy: size * (0.8 + random() * 0.4), sz: size }, colour);
+  chunk.add('chunks', { s: s + (random() - 0.5) * radius * 3, x: x + Math.sign(x) * 0.3, yaw: (random() - 0.5) * 0.5 }, colour);
 }
 
 /** Heaps of fallen masonry against the building line, and grit across the road. */
@@ -119,14 +100,14 @@ export function addDebrisField(chunk, x, count, hex) {
     const side = random() < 0.5 ? -1 : 1;
     addMound(chunk, chunk.from + random() * chunk.length, side * (x + random() * 1.6), 0.7 + random() * 0.6, hex);
   }
-  chunk.add('litter', { s: chunk.from + chunk.length * random(), x: (random() - 0.5) * 3, yaw: random() * 0.6 }, colour.set('#ffffff'), [1]);
+  chunk.add('litter', { s: chunk.from + chunk.length * random(), x: (random() - 0.5) * 3, yaw: (random() - 0.5) * 0.1 });
 }
 
 /** Large simple pile for ground nobody drives close to. */
 export function addHeap(chunk, s, x, size, hex) {
   const { random } = chunk;
   colour.set(hex).multiplyScalar(0.75 + random() * 0.4);
-  chunk.add('heap', { s, x, yaw: random() * 6, sx: size, sy: size * (0.8 + random() * 0.5), sz: size }, colour, [1]);
+  chunk.add('heap', { s, x, yaw: random() * 6, sx: size, sy: size * (0.8 + random() * 0.5), sz: size }, colour);
 }
 
 export function addMound(chunk, s, x, size, hex) {
@@ -134,7 +115,7 @@ export function addMound(chunk, s, x, size, hex) {
   const kind = random() < 0.5 ? 'moundA' : 'moundB';
   colour.set(hex).multiplyScalar(0.8 + random() * 0.4);
   const place = { s, x, yaw: (random() - 0.5) * 0.5 + (random() < 0.5 ? Math.PI : 0), sx: size, sy: size * (0.8 + random() * 0.5), sz: size };
-  chunk.add(kind, place, colour, [1]);
-  chunk.add(`${kind}Far`, place, colour, [1]);
+  chunk.add(kind, place, colour);
+  chunk.add('rods', { ...place, y: 0.2 * size }, undefined, [1]);
   addContact(chunk, s, x, 3.6 * size, 4.8 * size);
 }
