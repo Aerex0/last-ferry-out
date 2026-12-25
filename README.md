@@ -1,5 +1,7 @@
 # Last Ferry Out
 
+Play it at https://last-ferry-out.pages.dev
+
 A third-person arcade chase racer in the browser: outrun a collapsing city in a hypercar and reach the
 ferry terminal before the dust front, or the clock, catches you.
 
@@ -10,6 +12,8 @@ npm run play  # opens the game in its own window on the fastest GPU (Linux)
 npm start     # serves the folder on http://localhost:8080
 npm test      # unit tests for the logic that needs no browser
 ```
+
+`scripts/publish.sh` puts the committed game online; `scripts/publish.sh preview` puts it on a separate address first.
 
 No build step. It needs a browser with WebGL 2 and a network connection: three.js and the physics engine cannon-es
 come from jsDelivr, the fonts from Google Fonts. Everything else is in this folder.
