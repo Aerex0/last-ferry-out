@@ -1,5 +1,7 @@
-import { RULES } from '../config.js';
-import { LAP_LENGTH, LEGS, legAt } from '../world/route.js';
+import { RULES, laneCenter } from '../config.js';
+import { createParking } from '../vehicle/parking.js';
+import { BERTH, CHECKPOINTS, FINISH_LINE, routeProgress, stageAt } from '../world/route.js';
+import { clamp } from '../core/math.js';
 import { checkpointBonus, difficultyAt, startTimer, waveProximity, waveSpeed } from './difficulty.js';
 import { loadRecords, saveRecords } from './records.js';
 
@@ -12,13 +14,19 @@ const NEUTRAL_CONTROLS = Object.freeze({
   lookBack: false,
 });
 const MAX_DAMAGE = 3;
+const BERTH_X = laneCenter(1);
+/** Braking in m/s² when the time is up. */
+const HARD = 22;
+/** The car counts as arrived below this speed in m/s, or after this many seconds if something holds it up. */
+const STANDING = 0.3;
+const LONGEST_ARRIVAL = 9;
 
 export function createGame({ events }) {
   const run = {
     phase: 'title',
     outcome: null,
     time: 0,
-    timer: startTimer(),
+    timer: startTimer(CHECKPOINTS[0]),
     distance: 0,
     progress: 0,
     checkpoints: 0,
@@ -32,7 +40,11 @@ export function createGame({ events }) {
   let startS = 0;
   let lapTime = 0;
   let checkpointS = 0;
+  let restLeft = 0;
   let slowMotionLeft = 0;
+  let park = null;
+  let sinceFinish = 0;
+  let hasArrived = false;
 
   const setPhase = (phase) => {
     run.phase = phase;
@@ -45,13 +57,17 @@ export function createGame({ events }) {
     run.wave.proximity = waveProximity(run.wave.gap);
   };
 
+  const wantedWaveSpeed = (player) =>
+    waveSpeed({ s: player.s, gap: run.wave.gap, difficulty: run.difficulty, lapTime, isResting: restLeft > 0 });
+
   const beginLap = (player) => {
-    Object.assign(run, { outcome: null, isRecord: false, timer: startTimer() });
+    checkpointS = stageAt(player.s).end;
+    Object.assign(run, { outcome: null, isRecord: false, timer: startTimer(checkpointS - player.s) });
     lapTime = 0;
     slowMotionLeft = 0;
-    run.wave.speed = 0;
+    restLeft = 0;
     setWave(player.s, player.s - RULES.startWaveGap);
-    checkpointS = legAt(player.s).end;
+    run.wave.speed = wantedWaveSpeed(player);
     setPhase('running');
   };
 
@@ -66,27 +82,40 @@ export function createGame({ events }) {
     saveRecords(run);
   };
 
-  const finish = (outcome) => {
+  const finish = (outcome, player) => {
     run.outcome = outcome;
     slowMotionLeft = outcome === 'caught' ? RULES.slowMotionSeconds * RULES.slowMotionScale : 0;
+    const stopS = outcome === 'escaped' ? checkpointS + BERTH - FINISH_LINE : player.s + player.speed ** 2 / (2 * HARD);
+    park = createParking(stopS);
+    sinceFinish = 0;
+    hasArrived = false;
     recordOutcome(outcome);
     setPhase('over');
   };
 
   const passCheckpoint = (player) => {
-    const passed = legAt(checkpointS - 1).leg;
-    const next = legAt(checkpointS);
-    const bonus = checkpointBonus(next.leg.length, run.difficulty);
+    const passed = stageAt(checkpointS - 1);
+    const next = stageAt(checkpointS);
+    const bonus = checkpointBonus(next.end - checkpointS, run.difficulty);
     run.checkpoints += 1;
+    if (next.index === 0) {
+      finish('escaped', player);
+      return;
+    }
     run.timer += bonus;
+    restLeft = Math.max(restLeft, RULES.checkpointRest);
     checkpointS = next.end;
-    setWave(player.s, Math.max(run.wave.s - RULES.checkpointPush, player.s - RULES.maxWaveGap));
-    events.emit('checkpoint', { name: passed.waypoint, bonus });
-    if (passed === LEGS[LEGS.length - 1]) finish('escaped');
+    events.emit('checkpoint', { name: passed.leg.waypoint, bonus });
+  };
+
+  const driveWave = (player, dt) => {
+    const change = wantedWaveSpeed(player) - run.wave.speed;
+    run.wave.speed += clamp(change, -RULES.waveBraking * dt, RULES.waveAcceleration * dt);
+    restLeft = Math.max(0, restLeft - dt);
   };
 
   const advanceWave = (player, dt) => {
-    run.wave.speed = waveSpeed(run.wave.gap, run.difficulty, lapTime);
+    driveWave(player, dt);
     setWave(player.s, Math.max(run.wave.s + run.wave.speed * dt, player.s - RULES.maxWaveGap));
   };
 
@@ -97,9 +126,17 @@ export function createGame({ events }) {
     setWave(player.s, Math.min(limit, run.wave.s + run.wave.speed * dt));
   };
 
+  /** The collapse stays where it was when the car crossed the finish line. */
+  const arrive = (player, dt) => {
+    setWave(player.s, run.wave.s);
+    sinceFinish += dt;
+    if (hasArrived || (player.speed > STANDING && sinceFinish < LONGEST_ARRIVAL)) return;
+    hasArrived = true;
+    events.emit('arrive');
+  };
+
   const coast = (player, dt) => {
-    if (run.outcome === 'escaped') return;
-    run.wave.speed = waveSpeed(run.wave.gap, run.difficulty, lapTime);
+    driveWave(player, dt);
     const limit = Math.max(run.wave.s, player.s - RULES.wavePanicGap / 4);
     setWave(player.s, Math.min(limit, run.wave.s + run.wave.speed * dt));
   };
@@ -109,13 +146,13 @@ export function createGame({ events }) {
     lapTime += dt;
     run.timer = Math.max(0, run.timer - dt);
     run.distance = player.s - startS;
-    run.progress = (Math.max(0, player.s) % LAP_LENGTH) / LAP_LENGTH;
+    run.progress = routeProgress(player.s);
     run.difficulty = difficultyAt(run.distance);
     advanceWave(player, dt);
     if (player.s >= checkpointS) passCheckpoint(player);
     if (run.phase !== 'running') return;
-    if (run.wave.gap <= 0) finish('caught');
-    else if (run.timer <= 0) finish('timeout');
+    if (run.wave.gap <= 0) finish('caught', player);
+    else if (run.timer <= 0) finish('timeout', player);
   };
 
   const togglePause = () => {
@@ -126,6 +163,7 @@ export function createGame({ events }) {
   events.on('impact', ({ heavy }) => {
     if (!heavy || run.phase !== 'running') return;
     run.crashes += 1;
+    restLeft = Math.max(restLeft, RULES.crashRest);
     run.damage = Math.min(MAX_DAMAGE, run.crashes);
   });
   events.on('togglePause', togglePause);
@@ -150,12 +188,18 @@ export function createGame({ events }) {
       if (run.outcome === 'escaped') beginLap(player);
     },
 
-    controls: (input) => (run.phase === 'running' ? input : NEUTRAL_CONTROLS),
+    /** What drives the car: the player, or after the run the parking, which keeps to the open lane at `openX`. */
+    controls(input, player, openX) {
+      if (run.phase === 'running') return input;
+      if (run.phase !== 'over' || run.outcome === 'caught') return NEUTRAL_CONTROLS;
+      return park(player, run.outcome === 'escaped' ? BERTH_X : openX);
+    },
 
     update(dt, player) {
       if (run.phase === 'running') updateRunning(player, dt);
       else if (run.phase !== 'over') return;
       else if (run.outcome === 'caught') overtake(player, dt);
+      else if (run.outcome === 'escaped') arrive(player, dt);
       else coast(player, dt);
     },
   };

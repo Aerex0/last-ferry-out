@@ -26,18 +26,35 @@ export const VIEW = {
 export const laneCenter = (lane) => (lane - (ROAD.laneCount - 1) / 2) * ROAD.laneWidth;
 
 export const RULES = {
-  startWaveGap: 165,
+  startWaveGap: 150,
   maxWaveGap: 170,
   wavePanicGap: 120,
-  surgeGap: 92,
-  surgeGain: 0.4,
-  closeGap: 60,
-  closeEasing: 0.81,
-  /** Always below the car's cruising speed, so clean driving escapes. */
-  waveSpeed: [56, 68],
+  /** The collapse catches up to about this far behind the car, and in a surge to about `gap` metres. */
+  calmGap: 94,
+  /** Lap positions between which the collapse surges, the same in every run. */
+  surges: [
+    { from: 1060, to: 1660, gap: 36 },
+    { from: 2280, to: 2760, gap: 33 },
+    { from: 4420, to: 4880, gap: 34 },
+    { from: 5650, to: 6270, gap: 36 },
+  ],
+  catchUpGain: 0.4,
+  /** Close behind the car the collapse slows down, from the first gap to the second. */
+  closeGap: [70, 45],
+  closeEasing: 0.88,
+  /** Rises fast at first and levels off; always below the car's cruising speed, so clean driving escapes. */
+  waveSpeed: [51, 66],
+  /** Faster than the car cruises, slower than it boosts. */
+  topWaveSpeed: 79,
+  /** In m/s²: the collapse builds up speed slowly and loses it quickly, but never leaps. */
+  waveAcceleration: 10,
+  waveBraking: 40,
   launchSeconds: 23,
-  checkpointPush: 28,
-  checkpointPace: [56, 62],
+  /** Seconds in which the collapse does not surge and is slower by `restSlowdown` m/s. */
+  crashRest: 3,
+  checkpointRest: 3,
+  restSlowdown: 8,
+  checkpointPace: [57, 64],
   startSlackSeconds: 14,
   difficultyLaps: 1.5,
   overtakeSpeed: 40,
