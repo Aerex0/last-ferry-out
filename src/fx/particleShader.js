@@ -1,5 +1,22 @@
 export const SHAPES = { line: 0, shard: 1, cloud: 2 };
 
+/** GLSL: light on whatever floats in the air, from the sky around it and from the headlights. */
+export const AIR_LIGHT = /* glsl */ `
+  uniform vec3 light;
+  // Where the headlights are and how bright, and the direction in which they shine.
+  uniform vec4 beam;
+  uniform vec3 beamAlong;
+
+  vec3 beamLight(vec3 at) {
+    vec3 way = at - beam.xyz;
+    float far = length(way);
+    return vec3(0.86, 0.92, 1.0) * beam.w * smoothstep(0.9, 0.985, dot(way, beamAlong) / max(far, 0.01)) * pow(far + 10.0, -1.1);
+  }
+  vec3 airLight(vec3 at) {
+    return light + beamLight(at);
+  }
+`;
+
 /**
  * A particle is drawn from where it is to where it was when the shutter opened, so fast ones become streaks that run
  * towards the vanishing point. place: centre and width; sweep: that path and a seed; look: shape, age 0..1 and softness.
@@ -10,7 +27,7 @@ export const particleVertex = /* glsl */ `
   attribute vec4 sweep;
   attribute vec3 look;
 
-  uniform vec3 light;
+  ${AIR_LIGHT}
   uniform vec3 lampColor;
   uniform vec4 lamp;
   uniform vec3 car;
@@ -54,7 +71,7 @@ export const particleVertex = /* glsl */ `
     vLook = vec4(look, sweep.w);
     vCar = (viewMatrix * vec4(car, 1.0)).xyz;
     vec3 toLamp = place.xyz - lamp.xyz;
-    vLight = light + lampColor * lamp.w / (1.0 + 2.5 * dot(toLamp, toLamp));
+    vLight = airLight(place.xyz) + lampColor * lamp.w / (1.0 + 2.5 * dot(toLamp, toLamp));
   }
 `;
 
@@ -110,7 +127,7 @@ export const particleFragment = /* glsl */ `
       float thickness = 1.0 - length(vSide) - (0.62 - billow.r) * 1.7 - age * age * 0.45;
       vec2 slope = (billow.gb * 2.0 - 1.0) * spin;
       alpha = smoothstep(0.0, vLook.z, thickness) * smoothstep(0.0, 1.0, vHeight) * clearOfCar();
-      shade = mix(0.4 + 1.1 * clamp(0.5 + 0.35 * vSide.y - 0.8 * slope.y, 0.0, 1.0), 0.4 + 2.4 * thickness, glowing);
+      shade = 0.4 + 1.1 * clamp(0.5 + 0.35 * vSide.y - 0.8 * slope.y, 0.0, 1.0);
     } else if (vLook.x > 0.5) {
       float facet = 0.0;
       alpha = 1.0 - smoothstep(-0.12, 0.0, shard(at, seed, facet));

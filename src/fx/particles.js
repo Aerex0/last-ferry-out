@@ -19,7 +19,6 @@ const KINDS = {
   fumes: { pool: 'soft', shape: CLOUD, softness: 0.7, color: 0x2b2928, alpha: 0.6, size: 0.2, growth: 2.2, life: 0.6, drag: 2, gravity: -0.8, exposure: 1 / 90 },
   dust: { pool: 'soft', shape: CLOUD, softness: 0.95, color: 0x857a6b, alpha: 0.5, size: 0.7, growth: 1.5, life: 1.4, drag: 1.7, gravity: 0.25, exposure: 1 / 120 },
   sparks: { pool: 'glow', shape: LINE, color: 0xffb050, brightness: 4, alpha: 1, size: 0.009, life: 0.6, drag: 0.8, gravity: 9.8, bounce: 0.45, exposure: 1 / 60 },
-  fire: { pool: 'glow', shape: CLOUD, softness: 0.55, color: 0xff7420, brightness: 1.5, alpha: 0.8, size: 0.8, growth: 0.7, life: 0.7, drag: 0.8, gravity: -4, exposure: 1 / 50 },
 };
 
 export function createParticles({ renderer, scene, camera, quality, events }) {
@@ -29,6 +28,8 @@ export function createParticles({ renderer, scene, camera, quality, events }) {
     fogColor: { value: new THREE.Color() },
     fogDensity: { value: 0 },
     light: { value: new THREE.Color(1, 1, 1) },
+    beam: { value: new THREE.Vector4() },
+    beamAlong: { value: new THREE.Vector3(0, 0, -1) },
     lampColor: { value: new THREE.Color(TAIL_LIGHT) },
     lamp: { value: new THREE.Vector4() },
     car: { value: new THREE.Vector3() },
@@ -65,6 +66,8 @@ export function createParticles({ renderer, scene, camera, quality, events }) {
   return {
     /** Tileable cloud noise, shared with everything else made of dust, water or worn stone. */
     noise,
+    /** The uniforms of AIR_LIGHT in particleShader.js. */
+    air: { light: uniforms.light, beam: uniforms.beam, beamAlong: uniforms.beamAlong },
 
     emit(name, position, velocity, options) {
       const kind = KINDS[name];
@@ -84,11 +87,17 @@ export function createParticles({ renderer, scene, camera, quality, events }) {
       uniforms.lamp.value.set(lamps.x, lamps.y, lamps.z, brightness);
     },
 
+    /** The headlights are at `position`, shine along `direction` and are as bright as the spotlight of the car. */
+    setBeam(position, direction, intensity) {
+      uniforms.beam.value.set(position.x, position.y, position.z, intensity / Math.PI);
+      uniforms.beamAlong.value.copy(direction);
+    },
+
     update(dt, atmosphere) {
       const fog = uniforms.fogColor.value.fromArray(atmosphere.fogColor);
       uniforms.fogDensity.value = atmosphere.fogDensity;
-      uniforms.light.value.fromArray(atmosphere.sunColor).multiplyScalar(0.3 * atmosphere.sunIntensity);
-      uniforms.light.value.addScalar(0.15 + 0.35 * atmosphere.ambient).add(fog);
+      uniforms.light.value.fromArray(atmosphere.sunColor).multiplyScalar(0.3 * atmosphere.sunIntensity * (1 - atmosphere.enclosed));
+      uniforms.light.value.addScalar(0.02 + 0.48 * atmosphere.ambient).add(fog);
       followCamera(dt);
       for (const name in pools) pools[name].update(dt, cameraVelocity);
     },
