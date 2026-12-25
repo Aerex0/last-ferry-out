@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGovernor, createQuality, guessRung, pixelRatioFor } from '../src/core/quality.js';
+import { createGovernor, createQuality, guessRung, measureRefresh, pixelRatioFor } from '../src/core/quality.js';
 import { createEvents } from '../src/core/events.js';
 
 const run = (governor, frameTime, seconds) => {
@@ -13,11 +13,33 @@ test('holds the start rung during warm up', () => {
   assert.equal(run(createGovernor(5, 3), 0.033, 3.5), 3);
 });
 
-test('steps down one rung after about two slow seconds', () => {
+test('steps down one rung after some slow seconds, and sooner the slower it is', () => {
   const governor = createGovernor(5, 3);
   run(governor, 1 / 60, 5);
-  assert.equal(run(governor, 0.025, 1.5), 3);
-  assert.equal(run(governor, 0.025, 1.5), 2);
+  assert.equal(run(governor, 0.02, 1.5), 3);
+  assert.equal(run(governor, 0.02, 1.5), 2);
+  const overloaded = createGovernor(5, 3);
+  run(overloaded, 1 / 60, 5);
+  assert.equal(run(overloaded, 0.05, 1.2), 2);
+});
+
+test('keeps its detail at any frame rate from 60 up', () => {
+  const governor = createGovernor(5, 4);
+  for (const rate of [240, 144, 90, 75, 60]) assert.equal(run(governor, 1 / rate, 20), 4);
+});
+
+test('a screen that shows 30 or 50 pictures per second is not taken for a slow one', () => {
+  assert.equal(run(createGovernor(5, 4, 1 / 30), 1 / 30, 30), 4);
+  assert.equal(run(createGovernor(5, 4, 1 / 50), 1 / 50, 30), 4);
+  assert.equal(run(createGovernor(5, 4, 1 / 50), 1 / 25, 20), 0);
+});
+
+test('the refresh of the screen is measured from its regular frames', async () => {
+  const gaps = [120, 33.4, 16.7, 16.6, 50, 16.7, 16.7, 33.3, 16.8, 16.7];
+  let time = 0;
+  let next = 0;
+  const seconds = await measureRefresh(async () => (time += gaps[next++ % gaps.length]), 10);
+  assert.ok(Math.abs(seconds - 1 / 60) < 0.0002);
 });
 
 test('ignores hidden tab gaps', () => {
@@ -74,9 +96,10 @@ test('emits quality with updated settings when the rung changes', () => {
 
 test('guesses a starting rung from the device', () => {
   assert.equal(guessRung({ gpu: 'llvmpipe (LLVM 19)' }), 0);
-  assert.equal(guessRung({ gpu: 'Mali-G52', cores: 8, mobile: true }), 2);
-  assert.equal(guessRung({ gpu: 'Intel UHD Graphics', cores: 8 }), 3);
-  assert.equal(guessRung({ gpu: 'NVIDIA GeForce RTX 3060', cores: 12 }), 4);
+  assert.equal(guessRung({ gpu: 'Mali-G52', mobile: true }), 2);
+  assert.equal(guessRung({ gpu: 'ANGLE (Intel, Mesa Intel(R) UHD Graphics (TGL GT1), OpenGL ES 3.2)' }), 1);
+  assert.equal(guessRung({ gpu: 'Intel(R) Iris(R) Xe Graphics' }), 3);
+  assert.equal(guessRung({ gpu: 'ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 3050 Laptop GPU (0x000025A2)), NVIDIA)' }), 4);
   assert.equal(guessRung(), 3);
 });
 

@@ -64,15 +64,18 @@ const MAX_FAILURES = 2;
 const SMOOTHING = 0.08;
 
 const SOFTWARE_GPU = /swiftshader|llvmpipe|softpipe|software/i;
+const WEAK_GPU = /intel.*\bu?hd\b/i;
 const STRONG_GPU = /nvidia|geforce|radeon rx|apple m\d/i;
 
-/** Boot-time rung from whatever the browser tells us; unknown values fall back to the middle. */
-export function guessRung({ gpu = '', maxTextureSize = 16384, cores = 4, mobile = false } = {}) {
+/**
+ * Boot-time rung from the graphics chip; an unknown one starts in the middle. The number of processor cores is no help:
+ * Brave makes it up, differently in each session.
+ */
+export function guessRung({ gpu = '', maxTextureSize = 16384, mobile = false } = {}) {
   if (SOFTWARE_GPU.test(gpu)) return 0;
-  if (maxTextureSize < 8192 || cores <= 2) return 1;
+  if (maxTextureSize < 8192 || WEAK_GPU.test(gpu)) return 1;
   if (mobile) return 2;
-  if (STRONG_GPU.test(gpu) && cores >= 8) return 4;
-  return DEFAULT_RUNG;
+  return STRONG_GPU.test(gpu) ? 4 : DEFAULT_RUNG;
 }
 
 function probeDevice(renderer) {
@@ -82,7 +85,6 @@ function probeDevice(renderer) {
   return {
     gpu: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '',
     maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
-    cores: globalThis.navigator?.hardwareConcurrency,
     mobile: globalThis.matchMedia?.('(pointer: coarse)').matches,
   };
 }
@@ -104,18 +106,23 @@ function saveMode(mode) {
   }
 }
 
-/** Pure decision logic: feed frame durations, get the rung to render at. */
-export function createGovernor(rungCount, startRung) {
+/**
+ * Pure decision logic: feed frame durations, get the rung to render at. It aims for 60 frames per second and never gives
+ * up detail for more; a screen that shows fewer, one every `refresh` seconds, is no reason to give any up either.
+ */
+export function createGovernor(rungCount, startRung, refresh = 0) {
+  const slowFrame = Math.max(SLOW_FRAME, refresh * 1.11);
+  const fastFrame = Math.max(FAST_FRAME, refresh * 1.03);
   const failures = new Array(rungCount).fill(0);
   let rung = startRung;
-  let smoothed = FAST_FRAME;
+  let smoothed = fastFrame;
   let slow = 0;
   let calm = 0;
   let ignore = WARM_UP;
 
   const moveTo = (next) => {
     rung = next;
-    smoothed = FAST_FRAME;
+    smoothed = fastFrame;
     slow = 0;
     calm = 0;
     ignore = SETTLE;
@@ -139,8 +146,8 @@ export function createGovernor(rungCount, startRung) {
         return rung;
       }
       smoothed += (elapsed - smoothed) * SMOOTHING;
-      slow = smoothed > SLOW_FRAME ? slow + elapsed : 0;
-      calm = smoothed < FAST_FRAME ? calm + elapsed : 0;
+      slow = smoothed > slowFrame ? slow + elapsed * (smoothed / slowFrame) ** 2 : 0;
+      calm = smoothed < fastFrame ? calm + elapsed : 0;
       if (slow >= SLOW_LIMIT && rung > 0) {
         failures[rung]++;
         moveTo(rung - 1);
@@ -152,6 +159,17 @@ export function createGovernor(rungCount, startRung) {
   };
 }
 
+/** Seconds between two pictures of this screen. Short gaps count, because long ones are frames that came late. */
+export async function measureRefresh(nextFrame = () => new Promise(requestAnimationFrame), count = 40) {
+  const gaps = [];
+  for (let last = await nextFrame(); gaps.length < count;) {
+    const time = await nextFrame();
+    gaps.push(time - last);
+    last = time;
+  }
+  return gaps.sort((a, b) => a - b)[Math.floor(count / 5)] / 1000;
+}
+
 export function pixelRatioFor(maxPixels, width, height, deviceRatio) {
   return Math.min(deviceRatio, MAX_DEVICE_RATIO, Math.sqrt(maxPixels / (width * height)));
 }
@@ -159,6 +177,7 @@ export function pixelRatioFor(maxPixels, width, height, deviceRatio) {
 export function createQuality({ renderer, events }) {
   const bootRung = guessRung(probeDevice(renderer));
   let mode = loadMode();
+  let refresh = 0;
   let governor = createGovernor(RUNGS.length, bootRung);
   let rung = MANUAL_RUNG[mode] ?? bootRung;
 
@@ -184,7 +203,7 @@ export function createQuality({ renderer, events }) {
     if (!QUALITY_MODES.includes(next)) return;
     mode = next;
     saveMode(mode);
-    governor = createGovernor(RUNGS.length, bootRung);
+    governor = createGovernor(RUNGS.length, bootRung, refresh);
     moveTo(MANUAL_RUNG[mode] ?? bootRung);
   });
 
@@ -195,6 +214,10 @@ export function createQuality({ renderer, events }) {
     },
     get mode() {
       return mode;
+    },
+    setRefresh(seconds) {
+      refresh = seconds;
+      governor = createGovernor(RUNGS.length, rung, refresh);
     },
     update(elapsedSeconds) {
       if (mode === 'auto') moveTo(governor.update(elapsedSeconds));
