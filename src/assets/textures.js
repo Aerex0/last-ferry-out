@@ -12,13 +12,6 @@ export function createTextureReader(renderer) {
   return reader;
 }
 
-export function halveTexture(texture) {
-  if (texture.mipmaps.length < 2) return;
-  texture.mipmaps.shift();
-  const { width, height } = texture.mipmaps[0];
-  texture.image = { ...texture.image, width, height };
-}
-
 function joinBytes(parts) {
   const joined = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
   let offset = 0;
