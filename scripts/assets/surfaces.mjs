@@ -1,6 +1,8 @@
+import { HALVED } from './catalogue.mjs';
+import { halve } from './halve.mjs';
 import { bleed, cutOut, grade, meanColour } from './image.mjs';
 import { encode } from './ktx2.mjs';
-import { writeAsset } from './output.mjs';
+import { writeTexture } from './output.mjs';
 import { loadOrm, openTextureSet } from './textureSets.mjs';
 
 const pair = (value) => (Array.isArray(value) ? value : [value, value]);
@@ -8,8 +10,10 @@ const round = (value) => Number(value.toFixed(4));
 const resolutionFor = (size) => `${Math.max(1024, ...size) / 1024}K`;
 
 export async function saveMaps(path, { colour, normal, orm }, precise = []) {
-  const save = async (suffix, image, kind) =>
-    writeAsset(`${path}-${suffix}.ktx2`, await encode(image, { kind, precise: precise.includes(suffix) }));
+  const save = async (suffix, image, kind) => {
+    const file = await encode(image, { kind, precise: precise.includes(suffix) });
+    return writeTexture(`${path}-${suffix}.ktx2`, HALVED.includes(path) ? halve(file) : file);
+  };
   const [map, normalMap, ormMap] = await Promise.all([
     save('colour', colour, 'colour'), save('normal', normal, 'normal'), save('orm', orm, 'data'),
   ]);

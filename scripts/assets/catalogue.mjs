@@ -14,10 +14,10 @@ export const SURFACES = {
   asphaltWorn: { from: 'polyhaven/asphalt_04', pixels: 2048, metres: 4.04, mean: [0.085, 0.085, 0.084], saturation: 0.5, even: 0.7, precise: ['normal'] },
   asphaltCracked: { from: 'polyhaven/asphalt_02', pixels: 2048, metres: 3, mean: [0.07, 0.071, 0.071], saturation: 0.5, even: 0.5, precise: ['normal'] },
   pavement: { from: 'polyhaven/concrete_tiles_02', pixels: 2048, metres: 1.83, mean: [0.19, 0.185, 0.175], saturation: 0.7, even: 0.8, precise: ['normal'] },
-  concrete: { from: 'polyhaven/concrete_layers_02', pixels: 2048, metres: 2, mean: [0.31, 0.295, 0.27], saturation: 0.7, even: 0.7 },
+  concrete: { from: 'polyhaven/concrete_layers_02', metres: 2, mean: [0.31, 0.295, 0.27], saturation: 0.7, even: 0.7 },
   concreteCracked: { from: 'polyhaven/cracked_concrete', metres: 2, mean: [0.27, 0.26, 0.24], saturation: 0.7, even: 0.6 },
-  concreteBroken: { from: 'polyhaven/rebar_reinforced_concrete', pixels: 2048, metres: 2, mean: [0.24, 0.23, 0.215], saturation: 0.08, even: 0.3 },
-  brick: { from: 'polyhaven/medieval_red_brick', pixels: 2048, metres: 2, mean: [0.21, 0.1, 0.066], saturation: 0.85, even: 0.7 },
+  concreteBroken: { from: 'polyhaven/rebar_reinforced_concrete', metres: 2, mean: [0.24, 0.23, 0.215], saturation: 0.08, even: 0.3 },
+  brick: { from: 'polyhaven/medieval_red_brick', metres: 2, mean: [0.21, 0.1, 0.066], saturation: 0.85, even: 0.7 },
   plaster: { from: 'polyhaven/beige_wall_001', metres: 3, mean: NEUTRAL, saturation: 0.6, even: 0.6, precise: ['normal'] },
   plasterPeeling: { from: 'polyhaven/damaged_plaster', metres: 1.85, mean: [0.36, 0.33, 0.29], saturation: 0.8, even: 0.4 },
   stone: { from: 'polyhaven/sandstone_blocks_08', metres: 3, mean: [0.4, 0.36, 0.3], saturation: 0.7, even: 0.6 },
@@ -30,8 +30,8 @@ export const SURFACES = {
   rust: { from: 'polyhaven/rusty_metal_05', metres: 1.25, mean: [0.17, 0.07, 0.03], saturation: 0.8, even: 0.8 },
   shutter: { from: 'polyhaven/painted_metal_shutter', metres: 2, mean: NEUTRAL, saturation: 0.5, even: 0.8 },
   shutterRusted: { from: 'polyhaven/rusted_shutter', metres: 1.8, mean: 0.08, saturation: 0.1, even: 0.6 },
-  rubble: { from: 'pbrpx/Textures/PX_Debris_Ground_03', pixels: 2048, metres: 2, mean: [0.27, 0.25, 0.225], saturation: 0.6, even: 0.7 },
-  rubbleBrick: { from: 'pbrpx/Textures/PX_Debris_Ground_11', pixels: 2048, metres: 2, mean: [0.24, 0.19, 0.16], saturation: 0.75, even: 0.7 },
+  rubble: { from: 'pbrpx/Textures/PX_Debris_Ground_03', metres: 2, mean: [0.27, 0.25, 0.225], saturation: 0.6, even: 0.7 },
+  rubbleBrick: { from: 'pbrpx/Textures/PX_Debris_Ground_11', metres: 2, mean: [0.24, 0.19, 0.16], saturation: 0.75, even: 0.7 },
   earth: { from: 'polyhaven/concrete_debris', metres: 2, mean: [0.1, 0.092, 0.081], saturation: 0.7, even: 0.6 },
   mud: { from: 'polyhaven/brown_mud_03', metres: 1.3, mean: [0.065, 0.052, 0.04], saturation: 0.8, even: 0.6 },
   sand: { from: 'polyhaven/dense_sand', metres: 1.8, mean: [0.47, 0.31, 0.17], saturation: 0.8, even: 0.8 },
@@ -55,6 +55,21 @@ export const DECALS = {
   linesYellow: { from: 'pbrpx/Textures/PX_Road_Marking_Line_06', pixels: [1024, 256], metres: [2, 0.5], mean: 0.33, saturation: 0.9 },
   arrow: { from: 'pbrpx/Textures/PX_Forward_Arrow_Road_Marking_01', pixels: [512, 1024], metres: [1.5, 6], mean: 0.5, saturation: 0.6 },
 };
+
+/**
+ * Textures stored at half the size they are made at, because the game never comes close enough to show more: walls, the
+ * ground beside the road and small props. By path, without the name of the map.
+ */
+export const HALVED = [
+  ...[
+    'concreteCracked', 'concreteBroken', 'brick', 'plaster', 'plasterPeeling', 'stone', 'roofing', 'lining', 'container', 'panels',
+    'corrugated', 'shutter', 'shutterRusted', 'rubble', 'rubbleBrick', 'earth', 'mud', 'sand', 'sandWet', 'bark',
+  ].map((name) => `surfaces/${name}`),
+  ...[
+    'rubble', 'palm', 'brokenWall', 'bollard', 'hydrant', 'tyreJunked', 'barrelRed', 'barrelBlue', 'crate', 'crateFruit', 'trashBag',
+    'trashCan', 'airConditioner', 'streetLamp', 'wallLamp', 'bench', 'tableSmall', 'pipes', 'pipesSmall',
+  ].map((name) => `models/${name}`),
+];
 
 /** Sixteen bays each, 3.2 m wide and 3.5 m high, baked from modular kits by facades.mjs. */
 const FACADE_SOURCES = ['polyhaven/modular_urban_apartments_facade', 'polyhaven/modular_factory_facade', 'ambientcg/Leaking001'];
