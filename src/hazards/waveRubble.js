@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { HANDLING } from '../config.js';
 import { createRandom, lerp } from '../core/math.js';
-import { createWaveBlocks } from './debrisModels.js';
 import { createHazardMaterial } from './materials.js';
 import { createPartPool } from './partPool.js';
+import { PHOTOS } from './photos.js';
+import { scanned } from './scans.js';
 
 const COUNT = 54;
+/** Scans that fly, and how much larger than life so that they read as pieces of buildings. */
+const BLOCKS = { boulderA: 0.8, boulderB: 0.85, slabWide: 1.1, slabSmall: 1.3, chunkWall: 2, rubbleSmall: 0.7 };
 const BURIED = -7;
 /** Share of a piece's cycle spent in the air; it then lies on the road until the wave rolls over it. */
 const AIRBORNE = 0.78;
@@ -14,13 +17,15 @@ const DUSTED = new THREE.Color(0.66, 0.56, 0.46);
 const CLEAR_BEHIND_CAR = 11;
 const CORRIDOR = 8;
 
-function createPieces(names) {
+function createPieces() {
   const random = createRandom(77);
+  const names = Object.keys(BLOCKS);
   return Array.from({ length: COUNT }, (_, i) => {
-    const size = 0.35 + random() ** 2.2 * 1.5;
+    const mesh = names[i % names.length];
+    const size = (0.35 + random() ** 2.2 * 1.5) * BLOCKS[mesh];
     const height = 1 + random() ** 1.5 * 9;
     return {
-      mesh: names[i % names.length],
+      mesh,
       size,
       height,
       x: (random() - 0.5) * 32,
@@ -34,11 +39,12 @@ function createPieces(names) {
 }
 
 /** Blocks the collapse throws out ahead of its dust and then swallows again. */
-export function createWaveRubble({ scene, track, particles }) {
+export function createWaveRubble(ctx) {
+  const { track, particles, assets } = ctx;
   const uniforms = { uNoise: { value: particles.noise }, uWetness: { value: 0 }, uTime: { value: 0 } };
-  const meshes = createWaveBlocks();
-  const parts = createPartPool(scene, meshes, createHazardMaterial(uniforms), COUNT);
-  const pieces = createPieces(Object.keys(meshes));
+  const meshes = Object.fromEntries(Object.keys(BLOCKS).map((name) => [name, scanned(assets, name)]));
+  const parts = createPartPool(ctx, meshes, createHazardMaterial(assets.mapArrays(PHOTOS), uniforms), COUNT);
+  const pieces = createPieces();
   const position = new THREE.Vector3();
   const size = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
@@ -56,7 +62,7 @@ export function createWaveRubble({ scene, track, particles }) {
     const airTime = flight * AIRBORNE * piece.seconds;
     rotation.setFromAxisAngle(piece.axis, piece.phase * 6.3 + piece.spin * airTime);
     size.setScalar(piece.size * lerp(0.6, 1, narrow));
-    parts.add(piece.mesh, matrix.compose(position, rotation, size), DUSTED);
+    parts.addFlying(piece.mesh, matrix.compose(position, rotation, size), DUSTED);
   };
 
   return {

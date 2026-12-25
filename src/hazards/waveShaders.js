@@ -1,125 +1,167 @@
+import { DUST_LIGHT, PUFF_VERTEX } from './dustShader.js';
+
 const output = /* glsl */ `
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 `;
 
-const shared = /* glsl */ `
+/** Round heads around one random point per cell of space: how much a point lies on one, 0..1, and the slope of that. */
+const HEADS = /* glsl */ `
+  vec3 scatter(vec3 cell) {
+    vec3 p = fract(cell * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+  }
+
+  vec4 heads(vec3 at) {
+    vec3 cell = floor(at);
+    vec3 inside = at - cell;
+    vec4 best = vec4(1.0, 0.0, 0.0, 0.0);
+    for (int i = 0; i < 27; i++) {
+      vec3 next = vec3(i % 3, (i / 3) % 3, i / 9) - 1.0;
+      vec3 away = inside - next - scatter(cell + next);
+      float reach = dot(away, away);
+      if (reach < best.x) best = vec4(reach, away);
+    }
+    return vec4(1.0 - best.x, -2.0 * best.yzw);
+  }
+`;
+
+/** Height and slope of the small heads at a place, from the two planes that face the surface most. */
+const BOIL = /* glsl */ `
+  vec4 plane(int axis, vec3 at, vec3 dx, vec3 dy) {
+    ivec2 of = axis == 0 ? ivec2(2, 1) : axis == 1 ? ivec2(0, 2) : ivec2(0, 1);
+    vec3 heads = textureGrad(billows, vec2(at[of.x], at[of.y]), vec2(dx[of.x], dx[of.y]), vec2(dy[of.x], dy[of.y])).rgb;
+    vec4 found = vec4(heads.r, 0.0, 0.0, 0.0);
+    found[of.x + 1] = heads.g * 2.0 - 1.0;
+    found[of.y + 1] = heads.b * 2.0 - 1.0;
+    return found;
+  }
+
+  vec4 boil(vec3 at, vec3 normal) {
+    vec3 n = abs(normal);
+    vec3 dx = dFdx(at);
+    vec3 dy = dFdy(at);
+    int least = n.x < n.y && n.x < n.z ? 0 : n.y < n.z ? 1 : 2;
+    int a = (least + 1) % 3;
+    int b = (least + 2) % 3;
+    vec2 weight = max(vec2(n[a], n[b]) - 0.35, 0.02);
+    return (plane(a, at, dx, dy) * weight.x + plane(b, at, dx, dy) * weight.y) / (weight.x + weight.y);
+  }
+`;
+
+export const cloudVertex = /* glsl */ `
+  #include <common>
+  #include <fog_pars_vertex>
+  attribute vec4 ridge;
+  attribute float core;
   uniform sampler2D noise;
   uniform float time;
-  uniform vec3 dustDark;
-  uniform vec3 dustLight;
-  uniform vec3 fogColor;
-  uniform float fogDensity;
-  float haze(float depth) {
-    return clamp(1.0 - exp(-fogDensity * depth * 0.3), 0.0, 0.7);
-  }
-`;
+  uniform float squeeze;
+  uniform float seaward;
+  varying vec3 vNormal;
+  varying vec3 vEye;
+  varying vec3 vAt;
+  varying vec4 vLook;
+  varying vec4 vPlace;
+  varying float vCore;
+  ${HEADS}
 
-export const sheetVertex = /* glsl */ `
-  varying vec2 vUv;
-  varying float vDepth;
+  float rough(vec2 at) {
+    return textureLod(noise, at, 4.0).r - 0.5;
+  }
+
   void main() {
-    vUv = uv;
-    vec4 view = modelViewMatrix * vec4(position, 1.0);
-    vDepth = -view.z;
-    gl_Position = projectionMatrix * view;
+    float u = position.x;
+    float seed = ridge.x * 0.3;
+    float x = mix(u * (80.0 + 75.0 * u * u), u * 13.0, squeeze);
+    float sea = seaward * smoothstep(-16.0, -60.0, x);
+
+    float towers = smoothstep(-0.09, 0.09, rough(vec2(x / 240.0 + seed * 0.13, seed * 0.37 + time * 0.012)));
+    float height = mix(ridge.y * mix(0.62, 1.3, towers) * (1.0 - 0.45 * sea), 15.0, squeeze);
+    float depth = height * mix(0.65, 0.8, squeeze);
+    float size = mix(ridge.z, 5.0, squeeze);
+    float lobes = 5.0 * exp(-x * x / 170.0) - 4.0 + 26.0 * rough(vec2(x / 140.0 + seed, time * 0.03));
+    float back = 0.7 * size + mix(ridge.x - lobes, ridge.x * 0.08, squeeze);
+
+    float angle = 1.5707963 * position.y * (0.65 + 0.35 * position.y);
+    vec3 shell = vec3(x, height * sin(angle), back + depth * (1.0 - cos(angle)));
+    vec3 climb = normalize(vec3(0.0, height * cos(angle), depth * sin(angle)));
+    vec3 outward = vec3(0.0, climb.z, -climb.y);
+
+    vec3 drift = vec3(seed, 9.0 * time, -5.0 * time) * mix(1.0, 0.5, squeeze);
+    vec4 big = heads((shell - drift) / size);
+    vec4 small = heads((shell - drift * 1.3) / (size * 0.4) + 40.0);
+    float swell = size * (0.62 * big.x + 0.2 * small.x) - core * 0.08 * size;
+    vec3 slope = 0.62 * big.yzw + 0.5 * small.yzw;
+
+    vec3 place = shell + outward * swell;
+    vec4 mvPosition = modelViewMatrix * vec4(place, 1.0);
+    vNormal = outward - slope + outward * dot(slope, outward);
+    vEye = -mvPosition.xyz * mat3(modelViewMatrix);
+    vAt = place - drift;
+    vLook = vec4(big.x, small.x, position.y, abs(u));
+    vCore = core;
+    vPlace = vec4(place.xy, ridge.x, smoothstep(ridge.w, ridge.w + 34.0, place.y));
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
   }
 `;
 
-export const sheetFragment = /* glsl */ `
-  ${shared}
-  varying vec2 vUv;
-  varying float vDepth;
+export const cloudFragment = /* glsl */ `
+  #include <common>
+  #include <fog_pars_fragment>
+  uniform sampler2D noise;
+  uniform sampler2D billows;
+  uniform float time;
+  uniform vec4 flash;
+  uniform vec3 sunward;
+  varying vec3 vNormal;
+  varying vec3 vEye;
+  varying vec3 vAt;
+  varying vec4 vLook;
+  varying vec4 vPlace;
+  varying float vCore;
+  ${DUST_LIGHT}
+  ${BOIL}
+
   void main() {
-    vec2 at = vec2(vUv.x * 2.4, vUv.y * 1.5);
-    float big = texture2D(noise, at + vec2(time * 0.015, -time * 0.06)).r;
-    float fine = texture2D(noise, at * 2.7 + vec2(-time * 0.04, -time * 0.11) + big * 0.35).r;
-    float billow = big * 0.55 + fine * 0.45;
-    float edge = 0.62 + (billow - 0.5) * 0.9 - pow(abs(vUv.x - 0.5) * 2.0, 4.0) * 0.45;
-    float alpha = 1.0 - smoothstep(edge - 0.12, edge + 0.06, vUv.y);
-    if (alpha < 0.02) discard;
-    vec3 color = mix(dustDark * 0.45, dustLight * 0.8, smoothstep(0.35, 0.7, billow + vUv.y * 0.25 - 0.08));
-    vec2 heart = vec2((vUv.x - 0.5) * 3.2, (vUv.y - 0.04) * 4.0);
-    float fire = exp(-dot(heart, heart)) * smoothstep(0.32, 0.72, fine) * (0.8 + 0.2 * sin(time * 9.0 + big * 20.0));
-    color += vec3(4.0, 1.1, 0.15) * fire;
-    gl_FragColor = vec4(mix(color, fogColor, haze(vDepth)), alpha);
-    ${output}
+    vec3 rounded = normalize(vNormal);
+    vec4 fine = boil(vAt / 23.0, rounded);
+    vec4 finer = boil(vAt / 7.3 + 0.3, rounded);
+    vec3 normal = normalize(rounded - fine.yzw * 1.6 - finer.yzw * 0.7);
+    float broad = texture2D(noise, vAt.xy / 130.0).r;
+
+    float deep = smoothstep(0.2, 0.75, vLook.x) * smoothstep(0.1, 0.65, vLook.y);
+    float open = deep * smoothstep(0.4, 0.85, fine.x) * mix(0.55, 1.0, smoothstep(0.45, 0.85, finer.x));
+    vec3 color = litDust(normal, sunward, vPlace.y, open * mix(0.25, 1.0, vPlace.w), smoothstep(0.5, 0.7, broad) * 0.85);
+
+    float front = step(vPlace.z, 1.0);
+    vec2 fromFlash = (vPlace.xy - flash.xy) / flash.z;
+    float burst = flash.w * exp(-dot(fromFlash, fromFlash)) * front;
+    float ember = smoothstep(0.62, 0.72, broad) * smoothstep(18.0, 3.0, vPlace.y) * front;
+    float inside = pow(1.0 - open, 6.0);
+    color += vec3(3.4, 0.95, 0.15) * inside * ember + dust * vec3(3.0, 1.1, 0.34) * burst * (0.35 + 0.65 * open);
+
+    float facing = dot(rounded, normalize(vEye));
+    float alpha = max(vCore, smoothstep(-0.05, 0.45, facing + (fine.x - 0.75) * 0.5) * smoothstep(0.0, 1.2, vPlace.y + (fine.x - 0.75) * 3.0));
+    alpha *= smoothstep(1.0, 0.85, vLook.z) * smoothstep(1.0, 0.8, vLook.w);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(color, alpha);
+    #include <fog_fragment>
   }
 `;
 
+/** centre and size, then how the puff looks: its seed and how thick it is. */
 export const puffVertex = /* glsl */ `
-  attribute vec3 centre;
-  attribute vec4 look;
-  attribute float glow;
-  uniform float time;
-  varying vec2 vUv;
-  varying vec3 vLook;
-  varying float vDepth;
-  varying float vGlow;
-  varying float vHeight;
-  void main() {
-    float size = look.x;
-    float seed = look.y;
-    float spin = seed * 6.3 + time * (fract(seed * 7.0) - 0.5) * 0.8;
-    vec2 corner = mat2(cos(spin), sin(spin), -sin(spin), cos(spin)) * position.xy;
-    vec4 view = viewMatrix * vec4(centre, 1.0);
-    view.xy += corner * size;
-    vHeight = centre.y + dot(corner * size, viewMatrix[1].xy);
-    vUv = position.xy + 0.5;
-    vDepth = -view.z;
-    vLook = vec3(seed, look.z * smoothstep(1.5, 10.0, vDepth), look.w);
-    vGlow = glow;
-    gl_Position = projectionMatrix * view;
-  }
-`;
+  attribute vec4 centre;
+  attribute vec2 look;
+  ${PUFF_VERTEX}
 
-export const puffFragment = /* glsl */ `
-  ${shared}
-  varying vec2 vUv;
-  varying vec3 vLook;
-  varying float vDepth;
-  varying float vGlow;
-  varying float vHeight;
   void main() {
-    float radius = length(vUv - 0.5) * 2.0;
-    if (radius > 1.0) discard;
-    vec2 at = vUv * 0.7 + vLook.x * vec2(3.1, 7.7);
-    float billow = texture2D(noise, at + vec2(0.0, -time * 0.07)).r;
-    float alpha = smoothstep(0.0, 0.45, 1.0 - radius - (0.55 - billow) * 1.3) * vLook.y * smoothstep(0.0, 1.6, vHeight);
-    float lit = clamp((vUv.y - 0.5) * 0.8 + (billow - 0.5) * 2.2 + vLook.z, 0.0, 1.0);
-    vec3 color = mix(dustDark, dustLight, lit);
-    color += vec3(3.2, 0.9, 0.12) * vGlow * smoothstep(0.38, 0.75, billow) * (1.0 - radius);
-    gl_FragColor = vec4(mix(color, fogColor, haze(vDepth)), alpha);
-    ${output}
-  }
-`;
-
-export const crackVertex = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
-  }
-`;
-
-export const crackFragment = /* glsl */ `
-  uniform sampler2D noise;
-  uniform float time;
-  uniform float strength;
-  uniform float travel;
-  varying vec2 vUv;
-  void main() {
-    float along = travel + vUv.x;
-    float wander = texture2D(noise, vec2(along * 0.045, vUv.y * 0.1)).r;
-    float branch = texture2D(noise, vec2(along * 0.11, 0.37)).r;
-    float main = 1.0 - smoothstep(0.01, 0.07, abs(vUv.y - wander * 1.6 + 0.3));
-    float side = 1.0 - smoothstep(0.01, 0.04, abs(vUv.y - branch * 1.8 + 0.4));
-    float reach = 1.0 - smoothstep(10.0, 45.0, vUv.x);
-    float line = max(main, side * 0.7) * reach * strength;
-    float heat = max(0.0, 1.0 - vUv.x / 30.0) * (0.75 + 0.25 * sin(time * 11.0 - along));
-    vec3 color = vec3(3.5, 0.8, 0.08) * heat;
-    gl_FragColor = vec4(color, line);
-    ${output}
+    vec4 mvPosition = puffCorner(centre.xyz, centre.ww, vec2(0.0, 1.0), look.x, look.y);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
   }
 `;
 
