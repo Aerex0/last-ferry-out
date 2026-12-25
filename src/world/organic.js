@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
-import { paint } from './geometry.js';
+import { cover, paint } from './geometry.js';
 
 /** Angular broken stone: the hull of jittered points inside a size [x, y, z] ellipsoid. */
 export function fracturedStone(random, [x, y, z], points = 12) {
@@ -23,8 +23,8 @@ const signedVolume = (points, index) => {
   return volume;
 };
 
-/** Skin over closed rings of [x, y, z] points, all the same length. Smooth normals, capped ends, one colour per face. */
-export function loft(rings, colourAt) {
+/** Skin over closed rings of [x, y, z] points, all the same length. Smooth normals, capped ends, one look per face: `lookAt(centre)`. */
+export function loft(rings, lookAt) {
   const sides = rings[0].length;
   const index = [];
   for (let ring = 0; ring < rings.length - 1; ring++) {
@@ -35,21 +35,27 @@ export function loft(rings, colourAt) {
     }
   }
   const last = (rings.length - 1) * sides;
-  for (let side = 1; side < sides - 1; side++) index.push(0, side + 1, side, last, last + side, last + side + 1);
+  // Each end is closed with strips from one half of the ring to the other, so that a look can follow them.
+  for (let side = 0; side < sides / 2 - 1; side++) {
+    const [a, b, c, d] = [side, side + 1, sides - 2 - side, sides - 1 - side];
+    index.push(a, c, b, a, d, c);
+  }
+  for (let side = 0; side < sides / 2 - 1; side++) {
+    const [a, b, c, d] = [side, side + 1, sides - 2 - side, sides - 1 - side].map((corner) => last + corner);
+    index.push(a, b, c, a, c, d);
+  }
   if (signedVolume(rings.flat(1), index) < 0) index.reverse();
   const skin = new THREE.BufferGeometry();
   skin.setAttribute('position', new THREE.Float32BufferAttribute(rings.flat(2), 3));
   skin.setIndex(index);
   skin.computeVertexNormals();
   const painted = paint(skin, '#ffffff');
-  const { position, color } = painted.attributes;
-  const shade = new THREE.Color();
-  // Six vertices make one quad of the skin, so colour borders follow panel lines instead of zigzagging.
+  const { position } = painted.attributes;
+  // Six vertices make one quad of the skin, so borders between looks follow panel lines instead of zigzagging.
   for (let i = 0; i < position.count; i += 6) {
     const size = Math.min(6, position.count - i);
     const centre = [0, 1, 2].map((axis) => Array.from({ length: size }, (_, v) => position.getComponent(i + v, axis)).reduce((sum, value) => sum + value) / size);
-    shade.set(colourAt(centre));
-    for (let v = 0; v < size; v++) shade.toArray(color.array, (i + v) * 3);
+    cover(painted.attributes, i, i + size, lookAt(centre));
   }
   return painted;
 }
@@ -76,40 +82,20 @@ export function dent(geometry, amount, seed) {
   return geometry;
 }
 
+/** Turned iron post out of [radius, height] pairs from the ground up. */
+export const ironPost = (profile, sides = 11) => new THREE.LatheGeometry(profile.map(([radius, height]) => new THREE.Vector2(radius, height)), sides);
+
 /** Round bar bent through the given points. */
 export function pipe(points, radius, hex, { sides = 7, steps = 12, glow = 0 } = {}) {
   const curve = new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point)));
   return paint(new THREE.TubeGeometry(curve, steps, radius, sides), hex, glow);
 }
 
-/** Weathered heap: radial grid with lumpy relief. */
-export function heap(radiusX, height, radiusZ, seed, hex) {
-  const rings = 6;
-  const sides = 14;
-  const bump = (x, z) => 0.5 * Math.sin(x * 2.1 + seed) * Math.cos(z * 1.7 - seed) + 0.32 * Math.sin(x * 4.7 + z * 3.9 + seed * 3) + 0.18 * Math.sin(z * 8.3 - x * 7.1);
-  const position = [0, height, 0];
-  for (let ring = 1; ring <= rings; ring++) {
-    const reach = ring / rings;
-    for (let side = 0; side < sides; side++) {
-      const angle = (side / sides) * Math.PI * 2 + ring * 0.2;
-      const spread = reach * (0.86 + 0.22 * Math.sin(angle * 3 + seed) + 0.1 * Math.sin(angle * 7 + seed * 2));
-      const [x, z] = [Math.cos(angle) * spread * radiusX, Math.sin(angle) * spread * radiusZ];
-      const relief = bump(x, z) * height * 0.34 * Math.sin(reach * Math.PI);
-      position.push(x, ring === rings ? -0.1 : Math.max(0.02, height * (1 - reach) ** 1.25 + relief), z);
-    }
-  }
-  const index = [];
-  for (let side = 0; side < sides; side++) index.push(0, 1 + ((side + 1) % sides), 1 + side);
-  for (let ring = 0; ring < rings - 1; ring++) {
-    for (let side = 0; side < sides; side++) {
-      const a = 1 + ring * sides + side;
-      const b = 1 + ring * sides + ((side + 1) % sides);
-      index.push(a, b, a + sides, b, b + sides, a + sides);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-  geometry.setIndex(index);
-  geometry.computeVertexNormals();
-  return paint(geometry, hex);
+/** Rows of numbers with `steps` smooth rows from each one to the next. */
+export function refine(rows, steps) {
+  const spline = (before, from, to, after, t) =>
+    from + 0.5 * t * (to - before + t * (2 * before - 5 * from + 4 * to - after + t * (3 * (from - to) + after - before)));
+  const last = rows.length - 1;
+  return rows.flatMap((row, i) => (i === last ? [row] : Array.from({ length: steps }, (_, step) =>
+    row.map((value, k) => spline(rows[Math.max(0, i - 1)][k], value, rows[i + 1][k], rows[Math.min(last, i + 2)][k], step / steps)))));
 }
