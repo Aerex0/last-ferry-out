@@ -1,6 +1,6 @@
 import { ROAD, laneCenter } from '../config.js';
 import { clamp, createRandom, lerp } from '../core/math.js';
-import { zoneAt } from '../world/route.js';
+import { pastArrival, zoneAt } from '../world/route.js';
 import { OBSTACLES, ZONE_TYPES } from './catalog.js';
 
 export const FIRST_ROW = 220;
@@ -71,7 +71,7 @@ export function createSpawnPlan(seed) {
       rowsToHold = ramp ? ROWS_TO_LAND : Math.max(0, rowsToHold - 1);
       const row = { s, gap, obstacles };
       const spacing = lerp(EASY_ROW_SPACING, MIN_ROW_SPACING, difficulty);
-      s += spacing + random() * SPACING_JITTER;
+      s = pastArrival(s + spacing + random() * SPACING_JITTER);
       return row;
     },
   };

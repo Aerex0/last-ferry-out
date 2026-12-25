@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { HANDLING, ROAD, laneCenter } from '../config.js';
 import { clamp, lerp } from '../core/math.js';
-import { waterDepthAt, zoneAt } from '../world/route.js';
+import { pastArrival, waterDepthAt, zoneAt } from '../world/route.js';
 import { OBSTACLES } from './catalog.js';
+import { LUMPS } from './fragments.js';
 import { FIRST_ROW, keepClearMask } from './spawnPlan.js';
 import { poseLeaning } from './toppling.js';
+import { hasVault } from './tunnelRoof.js';
 import { createWarnings } from './warnings.js';
 
 const GRAVITY = HANDLING.gravity;
@@ -20,6 +22,8 @@ const SHED_INTERVAL = 0.045;
 const INTERVAL = [4.2, 1.6];
 const SIDE_INTERVAL = [0.5, 0.2];
 const SIDE_LIFE = 4;
+/** The sides on which something stands that can crumble. */
+const FRONTS = { downtown: [-1, 1], tunnel: [-1, 1], boulevard: [1], harbor: [1] };
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const between = ([from, to]) => lerp(from, to, Math.random());
@@ -63,12 +67,14 @@ export function createFallingDebris(ctx, { models, parts, fragments, effects, ro
     const fallTime = Math.sqrt((2 * height) / GRAVITY);
     const speed = Math.max(player.speed, SLOWEST_PLANNING_SPEED);
     const s = player.s + speed * (from.crumble + fallTime + between(HEAD_START));
-    if (!piece || s < FIRST_ROW || (from === OPEN) === (zoneAt(s) === 'tunnel')) return;
+    if (!piece || s < FIRST_ROW || pastArrival(s) > s || (from === OPEN) === (zoneAt(s) === 'tunnel')) return;
+    if (from === TUNNEL && !hasVault(s, 3)) return;
     const lane = chooseLane(s, player.x);
     if (lane < 0) return;
     const type = pick(from.types);
     const x = laneCenter(lane);
-    const side = x === 0 ? 1 : Math.sign(x);
+    const fronts = FRONTS[zoneAt(s)];
+    const side = fronts.includes(Math.sign(x)) ? Math.sign(x) : fronts[0];
     const yaw = track.yaw(s);
     Object.assign(piece, {
       active: true,
@@ -127,17 +133,19 @@ export function createFallingDebris(ctx, { models, parts, fragments, effects, ro
 
   /** Smaller stones raining down beside the road. */
   const crumbleSides = (player) => {
-    const tunnel = zoneAt(player.s) === 'tunnel';
-    const side = Math.random() < 0.5 ? -1 : 1;
-    const x = side * (tunnel ? 7.8 + Math.random() : 9.5 + Math.random() * 5);
     const s = player.s + 30 + Math.random() * 170;
+    if (pastArrival(s) > s) return;
+    const zone = zoneAt(s);
+    const tunnel = zone === 'tunnel';
+    if (tunnel && !hasVault(s, 3)) return;
+    const x = pick(FRONTS[zone]) * (tunnel ? 7.8 + Math.random() : 9.5 + Math.random() * 5);
     const height = tunnel ? TUNNEL.height[0] : 12 + Math.random() * 18;
     const glassy = Math.random() < 0.2;
     const length = 0.25 + Math.random() ** 2 * (tunnel ? 0.6 : 1.3);
-    const fragment = fragments.spawn(glassy ? 'shard' : pick(['stone0', 'stone1', 'stone2']), length, SIDE_LIFE);
+    const fragment = fragments.spawn(glassy ? 'shard' : pick(LUMPS), length, SIDE_LIFE);
     track.toWorld(s, x, height, fragment.position);
     fragment.velocity.set((Math.random() - 0.5) * 2, -1, (Math.random() - 0.5) * 2);
-    fragment.puff = !glassy;
+    fragment.puff = glassy ? null : 'dust';
   };
 
   return {

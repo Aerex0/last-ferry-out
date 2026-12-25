@@ -3,16 +3,53 @@ import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRandom, lerp } from '../core/math.js';
-import { SURFACES } from './materials.js';
+import { lookOf } from './materials.js';
 
-const base = new THREE.Color();
 const vertex = new THREE.Vector3();
 const euler = new THREE.Euler();
 const matrix = new THREE.Matrix4();
 const axisX = new THREE.Vector3(1, 0, 0);
+const corner = new THREE.Vector3();
+const edge = new THREE.Vector3();
+const facing = new THREE.Vector3();
+
+/** The two directions that a photo runs along on a face turned to x, y or z. */
+const ACROSS = [[2, 1], [0, 2], [0, 1]];
+/** Where the first board of the photographed planks has its middle, and how wide each one is, in metres. */
+const BOARD = { middle: 0.228, width: 0.218 };
+let piecesMade = 0;
+
+/** The axis that most of the triangles from vertex `from` to `to` face. */
+function facedAxis(position, from, to) {
+  facing.set(0, 0, 0);
+  for (let i = from; i + 2 < to; i += 3) {
+    corner.fromBufferAttribute(position, i);
+    edge.fromBufferAttribute(position, i + 1).sub(corner);
+    facing.add(edge.cross(vertex.fromBufferAttribute(position, i + 2).sub(corner)));
+  }
+  const [x, y, z] = facing.toArray().map(Math.abs);
+  if (y >= x && y >= z) return 1;
+  return x > z ? 0 : 2;
+}
+
+/** Lays photos on a piece in real metres, each piece showing another part of them and wood following its longest side. */
+function createWrap(geometry) {
+  geometry.computeBoundingBox();
+  const size = geometry.boundingBox.getSize(new THREE.Vector3()).toArray();
+  const middle = geometry.boundingBox.getCenter(new THREE.Vector3()).toArray();
+  const longest = size.indexOf(Math.max(...size));
+  const number = piecesMade++;
+  const shift = [(number * 0.618) % 1, (number * 0.755) % 1];
+  return (axis, { metres, grain }) => {
+    const [across, along] = grain && ACROSS[axis][0] === longest ? [...ACROSS[axis]].reverse() : ACROSS[axis];
+    const isBoard = grain && size[across] < BOARD.width;
+    const start = isBoard ? BOARD.middle + (number % 9) * BOARD.width - middle[across] : shift[0] * metres[0];
+    return { across, along, start, metres, shift: shift[1] };
+  };
+}
 
 /**
- * Bakes a surface into a geometry. `surface` is a name, or a function that returns one for the centre of a patch:
+ * Covers a geometry with a surface. `surface` is a name, or a function that returns one for the centre of a patch:
  * a triangle, or both halves of a quad so that borders between surfaces run straight.
  */
 export function made(geometry, surface, patch = 3) {
@@ -20,18 +57,23 @@ export function made(geometry, surface, patch = 3) {
   for (const name of Object.keys(flat.attributes)) if (name !== 'position' && name !== 'normal') flat.deleteAttribute(name);
   const { position } = flat.attributes;
   const colors = new Float32Array(position.count * 3);
+  const photos = new Float32Array(position.count * 3);
   const skins = new Float32Array(position.count * 4);
+  const wrap = createWrap(flat);
   for (let i = 0; i < position.count; i += patch) {
     const end = Math.min(i + patch, position.count);
-    const name = typeof surface === 'function' ? surface(centreOf(position, i, end)) : surface;
-    const { color, roughness, metalness = 0, wear = 0, glow = 0 } = SURFACES[name];
-    base.setHex(color);
+    const look = lookOf(typeof surface === 'function' ? surface(centreOf(position, i, end)) : surface);
+    const { across, along, start, metres, shift } = wrap(facedAxis(position, i, end), look);
     for (let k = i; k < end; k++) {
-      base.toArray(colors, k * 3);
-      skins.set([roughness, metalness, wear, glow], k * 4);
+      colors.set(look.over, k * 3);
+      photos[k * 3] = (position.getComponent(k, across) + start) / metres[0];
+      photos[k * 3 + 1] = position.getComponent(k, along) / metres[1] + shift;
+      photos[k * 3 + 2] = look.layer;
+      skins.set(look.skin, k * 4);
     }
   }
   flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  flat.setAttribute('photo', new THREE.BufferAttribute(photos, 3));
   flat.setAttribute('skin', new THREE.BufferAttribute(skins, 4));
   flat.clearGroups();
   return flat;
@@ -61,23 +103,31 @@ export function bar(surface, points, radius, sides = 6) {
   return made(new THREE.TubeGeometry(curve, points.length === 2 ? 1 : (points.length - 1) * 4, radius, sides), surface);
 }
 
-/** Skin over closed rings of [x, y, z] points, all the same length, with smooth normals and capped ends. */
-export function loft(rings, surfaceAt, { dents = 0, seed = 1 } = {}) {
-  const sides = rings[0].length;
+/** Smooth sheet through rows of [x, y, z] points, all the same length. */
+export function sheet(surface, rows, { dents = 0, seed = 1 } = {}) {
+  const width = rows[0].length;
   const index = [];
-  for (let ring = 0; ring < rings.length - 1; ring++) {
-    for (let side = 0; side < sides; side++) {
-      const [a, b] = [ring * sides + side, ring * sides + ((side + 1) % sides)];
-      index.push(a, a + sides, b, b, a + sides, b + sides);
+  for (let row = 0; row < rows.length - 1; row++) {
+    for (let i = 0; i < width - 1; i++) {
+      const a = row * width + i;
+      index.push(a, a + 1, a + width, a + 1, a + width + 1, a + width);
     }
   }
-  const last = (rings.length - 1) * sides;
-  for (let side = 1; side < sides - 1; side++) index.push(0, side, side + 1, last, last + side + 1, last + side);
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(rings.flat(2), 3));
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(rows.flat(2), 3));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
-  return made(dents > 0 ? roughen(geometry, dents, 0.55, seed) : geometry, surfaceAt, 6);
+  return made(dents > 0 ? roughen(geometry, dents, 0.55, seed) : geometry, surface, 6);
+}
+
+/** Flat face spanning a closed outline of [x, y, z] points, counter-clockwise seen from its front. */
+export function face(surface, outline) {
+  const middle = [0, 1, 2].map((axis) => outline.reduce((sum, point) => sum + point[axis], 0) / outline.length);
+  const points = outline.flatMap((point, i) => [middle, point, outline[(i + 1) % outline.length]]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3));
+  geometry.computeVertexNormals();
+  return made(geometry, surface, points.length);
 }
 
 /** Closed outline of [across, up] points drawn out along x, centred. */
@@ -209,7 +259,7 @@ export function rebar(random, [x, y, z], [outX, outZ], length) {
 }
 
 /** Reinforced concrete torn out of a building, lying flat: [width, thickness, depth] in metres. */
-export function tornSlab(seed, [width, thickness, depth], { top = 'plaster', bars = 12, ragged = 1 } = {}) {
+export function tornSlab(seed, [width, thickness, depth], { bars = 12, ragged = 1 } = {}) {
   const random = createRandom(seed);
   const outline = tornOutline(random, seed, width, depth, ragged);
   const steel = Array.from({ length: bars }, () => {
@@ -218,30 +268,10 @@ export function tornSlab(seed, [width, thickness, depth], { top = 'plaster', bar
     return rebar(random, [x, (random() - 0.5) * thickness * 0.5, z], [x / reach, z / reach], 0.15 + random() ** 2 * 0.8);
   });
   return join(
-    made(tornFace(outline, thickness / 2), top),
+    made(tornFace(outline, thickness / 2), 'concrete'),
     made(tornFace(outline, -thickness / 2), 'concrete'),
     made(tornEdge(random, outline, thickness), 'fracture'),
     steel,
-  );
-}
-
-/** Loose heap: the largest pieces low in the middle, crumbs spilling out to the edge. */
-export function heap(seed, count, [halfWidth, height, halfDepth], [smallest, largest], surfaces = ['fracture', 'concrete', 'brick']) {
-  const random = createRandom(seed);
-  return join(
-    Array.from({ length: count }, (_, i) => {
-      const reach = Math.sqrt(random());
-      const angle = random() * Math.PI * 2;
-      const size = lerp(largest, smallest, reach ** 0.7) * (0.55 + random() * 0.7);
-      const y = Math.max(size * 0.22, height * (1 - reach) * random());
-      const shape = [size * (0.8 + random() * 0.6), size * (0.45 + random() * 0.4), size];
-      const surface = surfaces[Math.floor(random() ** 1.6 * surfaces.length)];
-      return placed(
-        stone(surface, seed * 31 + i, shape, 9 + Math.floor(random() * 5)),
-        [Math.cos(angle) * reach * halfWidth, y, Math.sin(angle) * reach * halfDepth],
-        [random() * 0.7, random() * 6.3, random() * 0.7],
-      );
-    }),
   );
 }
 

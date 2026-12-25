@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 const CAPACITY = 60;
-const MARGIN = 0.55;
+const MARGIN = 0.45;
 
 const vertexShader = /* glsl */ `
   attribute float darkness;
@@ -60,7 +60,7 @@ export function createContactShadows(scene) {
     },
 
     /** pose: where the obstacle stands; halfWidth and halfLength in its own frame. */
-    add(pose, halfWidth, halfLength, value = 0.8) {
+    add(pose, halfWidth, halfLength, value = 0.62) {
       if (mesh.count === CAPACITY) return;
       matrix.copy(pose).scale(size.set(halfWidth + MARGIN, 1, halfLength + MARGIN));
       matrix.elements[13] = 0.02;

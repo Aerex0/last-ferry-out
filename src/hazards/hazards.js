@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { CAR, HANDLING, HITS, ROAD, VIEW } from '../config.js';
+import { CAR, HANDLING, HITS, ROAD, VIEW, laneCenter } from '../config.js';
 import { clamp, damp } from '../core/math.js';
 import { applyImpact, launch } from '../vehicle/physics.js';
 import { sampleAtmosphere } from '../world/route.js';
+import { withBodywork } from './bodywork.js';
 import { OBSTACLES, footprint } from './catalog.js';
 import { deflection, separation, sweptHit } from './collision.js';
 import { createContactShadows } from './contactShadows.js';
@@ -13,8 +14,11 @@ import { createLooseProps } from './looseProps.js';
 import { createHazardMaterial } from './materials.js';
 import { createModels } from './obstacleModels.js';
 import { createPartPool } from './partPool.js';
+import { PHOTOS } from './photos.js';
 import { createSpawnPlan } from './spawnPlan.js';
 import { ROCKING_SECONDS, poseLeaning, rockToRest } from './toppling.js';
+import { createTunnelEvents } from './tunnelEvents.js';
+import { createWreckFires } from './wreckFires.js';
 
 const { shove: SHOVE, ramp: RAMP } = HITS;
 const CAR_TONNES = HANDLING.chassis.mass / 1000;
@@ -23,21 +27,22 @@ const NEAR_MISS_SPEED = 20;
 const BLIP_COUNT = 40;
 const BLIP_AHEAD = 220;
 const BLIP_BEHIND = 30;
-const FIRE_INTERVAL = 0.05;
+const SMOKE_INTERVAL = 0.1;
 const FIRE_RANGE = 180;
 const BURNING_SHARE = 5;
 const TELEPORT_DISTANCE = 20;
 
 /** Obstacles on the road: spawning, collisions and drawing. */
 export function createHazards(ctx) {
-  const { scene, track, events, particles } = ctx;
-  const { meshes, models } = createModels();
+  const { scene, track, events, particles, assets } = ctx;
+  const { meshes, models, wreckage } = createModels(ctx);
   const uniforms = { uNoise: { value: particles.noise }, uWetness: { value: 0 }, uTime: { value: 0 } };
-  const parts = createPartPool(scene, meshes, createHazardMaterial(uniforms));
+  const parts = createPartPool(ctx, meshes, withBodywork(createHazardMaterial(assets.mapArrays(PHOTOS), uniforms)));
   const shadows = createContactShadows(scene);
+  const fires = createWreckFires(ctx, uniforms);
   const fragments = createFragments(ctx, parts);
   const effects = createImpactEffects(ctx, fragments);
-  const props = createLooseProps(track, parts, models);
+  const props = createLooseProps(track, parts, { ...models, ...wreckage });
   const obstacles = [];
   const spare = [];
   const rows = [];
@@ -47,15 +52,14 @@ export function createHazards(ctx) {
   const atmosphere = {};
   const position = new THREE.Vector3();
   const matrix = new THREE.Matrix4();
-  const flames = { rise: new THREE.Vector3(0, 1.5, 0), count: 2, size: 0.55, spread: 0.7, life: 0.55 };
-  const fumes = { rise: new THREE.Vector3(0.6, 3, 0), count: 1, size: 0.7, spread: 0.8, life: 2.4, color: 0x1d1b1a };
+  const fumes = { rise: new THREE.Vector3(0.6, 3, 0), count: 1, size: 0.8, spread: 0.8, life: 2.4, color: 0x1d1b1a };
   const impact = { heavy: false, side: 1, bite: 1 };
   const escape = { away: 1, shift: 0, bite: 1 };
   const push = { s: 0, x: 0 };
   let plan;
   let seed = 0;
   let grace = 0;
-  let fireWait = 0;
+  let smokeWait = 0;
   let blipCount = 0;
 
   const place = (obstacle) => {
@@ -85,6 +89,7 @@ export function createHazards(ctx) {
   };
 
   const debris = createFallingDebris(ctx, { models, parts, fragments, effects, rows, land });
+  const tunnel = createTunnelEvents(ctx, { parts, fragments });
 
   const reset = () => {
     seed += 1;
@@ -95,6 +100,7 @@ export function createHazards(ctx) {
     fragments.clear();
     props.clear();
     debris.reset();
+    tunnel.reset();
     grace = 0;
     Object.assign(previous, { s: 0, x: 0, y: 0 });
   };
@@ -134,10 +140,11 @@ export function createHazards(ctx) {
     place(obstacle);
   };
 
-  const strike = (obstacle, player) => {
+  /** After the run the car has no driver, so whatever is still in its way gives way without a crash. */
+  const strike = (obstacle, player, isOver) => {
     obstacle.hit = true;
     deflection(obstacle, player.x, escape);
-    if (obstacle.heavy && grace > 0) {
+    if (isOver || (obstacle.heavy && grace > 0)) {
       pushAside(obstacle, player);
       return;
     }
@@ -175,19 +182,19 @@ export function createHazards(ctx) {
     previous.y = player.y;
   };
 
-  const collide = (player) => {
+  const collide = (player, isOver) => {
     if (Math.abs(player.s - previous.s) > TELEPORT_DISTANCE) rememberCar(player);
     for (const obstacle of obstacles) {
       if (obstacle.gone || Math.abs(obstacle.s - player.s) > 20) continue;
       if (!obstacle.hit && sweptHit(obstacle, previous.s, previous.x, previous.y, player.s, player.x, player.y)) {
-        if (obstacle.type !== 'ramp') strike(obstacle, player);
+        if (obstacle.type !== 'ramp') strike(obstacle, player, isOver);
         else if (player.grounded) {
           obstacle.hit = true;
           launch(player, Math.min(RAMP.fastest, player.speed * RAMP.slope));
         }
       }
       if (obstacle.hit && obstacle.heavy) keepApart(obstacle, player);
-      checkNearMiss(obstacle, player);
+      if (!isOver) checkNearMiss(obstacle, player);
     }
     rememberCar(player);
   };
@@ -203,7 +210,7 @@ export function createHazards(ctx) {
     obstacle.drift *= kept;
     obstacle.spin = damp(obstacle.spin, 0, SHOVE.spinFade, dt);
     place(obstacle);
-    effects.scrape(position, obstacle.madeOf, speed);
+    effects.scrape(position, obstacle.madeOf, speed, dt);
   };
 
   const settle = (obstacle, dt) => {
@@ -212,17 +219,17 @@ export function createHazards(ctx) {
     place(obstacle);
   };
 
-  const burn = (obstacle) => {
-    position.set((Math.random() - 0.5) * 0.9, 0.85, -1.3).applyMatrix4(obstacle.matrix);
-    particles.emit('fire', position, flames.rise, flames);
-    position.y += 1;
-    if (Math.random() < 0.45) particles.emit('smoke', position, fumes.rise, fumes);
+  const burn = (obstacle, smokes) => {
+    fires.add(obstacle.matrix);
+    if (!smokes) return;
+    position.set((Math.random() - 0.5) * 0.9, 2, -1.2).applyMatrix4(obstacle.matrix);
+    particles.emit('smoke', position, fumes.rise, fumes);
   };
 
   const drawObstacles = (player, dt) => {
-    fireWait -= dt;
-    const flare = fireWait <= 0;
-    if (flare) fireWait = FIRE_INTERVAL;
+    smokeWait -= dt;
+    const smokes = smokeWait <= 0;
+    if (smokes) smokeWait = SMOKE_INTERVAL;
     for (const obstacle of obstacles) {
       if (obstacle.tilt > 0) settle(obstacle, dt);
       slide(obstacle, dt);
@@ -232,7 +239,7 @@ export function createHazards(ctx) {
         parts.add(part.mesh, matrix.multiplyMatrices(obstacle.matrix, part.matrix), part.color);
       }
       shadows.add(obstacle.matrix, obstacle.halfWidth, obstacle.halfLength);
-      if (flare && obstacle.burning && ahead > -10 && ahead < FIRE_RANGE) burn(obstacle);
+      if (obstacle.burning && ahead > -10 && ahead < FIRE_RANGE) burn(obstacle, smokes);
     }
   };
 
@@ -259,11 +266,16 @@ export function createHazards(ctx) {
     blips,
     reset,
 
+    /** Middle of the lane that the next row leaves open. */
+    get openX() {
+      return laneCenter(rows.find(({ s }) => s > previous.s)?.gap ?? 1);
+    },
+
     /** Fixed step: spawning and collisions. */
     update(dt, player, run) {
       grace = Math.max(0, grace - dt);
       extend(player, run.difficulty);
-      collide(player);
+      collide(player, run.phase === 'over');
       prune(player);
       updateBlips(player);
     },
@@ -274,12 +286,15 @@ export function createHazards(ctx) {
       uniforms.uWetness.value = sampleAtmosphere(view.s, atmosphere).wetness;
       parts.begin();
       shadows.begin();
+      fires.begin();
       drawObstacles(view, dt);
       fragments.update(dt);
       props.update(dt, view, obstacles);
       debris.update(dt, view, run);
+      tunnel.update(dt, view, run);
       parts.end();
       shadows.end();
+      fires.end();
     },
   };
 }

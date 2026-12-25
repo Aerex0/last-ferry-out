@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { GROUPS } from '../src/assets/groups.js';
+import { MODELS, SURFACES } from '../src/assets/manifest.js';
 import { CAR, HITS, ROAD, laneCenter } from '../src/config.js';
 import { OBSTACLES, ZONE_TYPES, footprint } from '../src/hazards/catalog.js';
 import { deflection, separation, sweptHit } from '../src/hazards/collision.js';
 import { createHazards } from '../src/hazards/hazards.js';
+import { createModels } from '../src/hazards/obstacleModels.js';
+import { createPartPool } from '../src/hazards/partPool.js';
+import { PHOTOS } from '../src/hazards/photos.js';
 import { FIRST_ROW, MIN_ROW_SPACING, createSpawnPlan, keepClearMask } from '../src/hazards/spawnPlan.js';
 import { createEvents } from '../src/core/events.js';
 import { createPlayer, launch, placePlayer, stepPlayer } from '../src/vehicle/physics.js';
-import { LAP_LENGTH, zoneAt } from '../src/world/route.js';
+import { BERTH, FINISH_LINE, LAP_LENGTH, zoneAt } from '../src/world/route.js';
 import { createTrack } from '../src/world/track.js';
 
 const rowsFor = (seed, difficulty, count = 300) => {
@@ -116,6 +121,16 @@ test('obstacles stay on the road and fit their zone', () => {
   }
 });
 
+test('the road is empty where the car arrives, lap after lap', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    for (const { s } of rowsFor(seed, 1)) {
+      const position = s % LAP_LENGTH;
+      assert.ok(position < FINISH_LINE - CAR.boostSpeed / 2 && (s < LAP_LENGTH || position > 0), `a row at ${s}`);
+    }
+  }
+  assert.ok(BERTH < LAP_LENGTH);
+});
+
 test('the lanes on both sides of a transition are kept clear', () => {
   const rows = [
     { s: 100, gap: 1 },
@@ -166,16 +181,100 @@ test('a car is deflected to the nearer side, but never off the road', () => {
   assert.equal(deflection(jersey, 1.8, {}).bite, 1);
 });
 
-function driveThroughTraffic(seconds, boost) {
+/** Boxes in place of the scanned models, at their real size. */
+const assets = {
+  mapArrays: () => ({}),
+  shapes(name) {
+    const { size: [width, height, depth], pivot, triangles } = MODELS[name];
+    const geometry = new THREE.BoxGeometry(width, height, depth).translate(0, pivot === 'middle' ? 0 : height / 2, 0);
+    return triangles.map(() => ({ geometry }));
+  },
+};
+
+test('every obstacle type has models about as large as what the car hits', () => {
+  const { meshes, models } = createModels({ assets });
+  const bounds = new THREE.Box3();
+  const finest = (name) => [].concat(meshes[name])[0];
+  for (const [type, { halfWidth, height }] of Object.entries(OBSTACLES)) {
+    for (const parts of models[type]) {
+      bounds.makeEmpty();
+      for (const { mesh, matrix } of parts) {
+        const { position } = finest(mesh).attributes;
+        const point = new THREE.Vector3();
+        for (let i = 0; i < position.count; i++) bounds.expandByPoint(point.fromBufferAttribute(position, i).applyMatrix4(matrix));
+      }
+      const size = bounds.getSize(new THREE.Vector3());
+      assert.ok(size.x > halfWidth * 1.4 && size.x < halfWidth * 2.9, `${type} is ${size.x} m wide`);
+      assert.ok(bounds.max.y > height * 0.6 && bounds.max.y < height * 1.5, `${type} is ${bounds.max.y} m high`);
+    }
+  }
+});
+
+test('what flies off a broken obstacle starts inside of it, and all of it can fly at once', () => {
+  const { meshes, wreckage } = createModels({ assets });
+  const middle = new THREE.Vector3();
+  for (const [type, variants] of Object.entries(wreckage)) {
+    const { halfWidth, halfLength, height } = OBSTACLES[type];
+    for (const parts of variants) {
+      assert.ok(parts.length <= HITS.loose.capacity);
+      for (const { mesh, matrix } of parts) {
+        const [geometry] = [].concat(meshes[mesh]);
+        geometry.computeBoundingBox();
+        geometry.boundingBox.getCenter(middle).applyMatrix4(matrix);
+        assert.ok(Math.abs(middle.x) < halfWidth && Math.abs(middle.z) < halfLength && middle.y > 0 && middle.y < height * 1.05, `${mesh} at ${middle.toArray()}`);
+      }
+    }
+  }
+});
+
+test('everything obstacles are made of arrives with the first group', () => {
+  const { surfaces, models } = GROUPS.downtown;
+  const first = new Set([...surfaces.map((name) => SURFACES[name]), ...models.map((name) => MODELS[name])].map(({ map }) => map.url));
+  for (const { map } of PHOTOS) assert.ok(first.has(map.url), map.url);
+});
+
+test('parts are drawn with less detail the further away they are, and not at all once they are tiny', () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  const levels = [3, 2, 1].map((segments) => new THREE.BoxGeometry(1, 1, 1, segments, segments, segments));
+  const parts = createPartPool({ scene, camera }, { block: levels }, new THREE.MeshBasicMaterial(), 4);
+  const [batch] = scene.children;
+  const trianglesAt = (distance) => {
+    parts.begin();
+    parts.add('block', new THREE.Matrix4().makeTranslation(0, 0, -distance), new THREE.Color());
+    parts.end();
+    return batch.getVisibleAt(0) ? batch.getGeometryRangeAt(batch.getGeometryIdAt(0)).count / 3 : 0;
+  };
+  assert.deepEqual([2, 20, 100, 5000].map(trianglesAt), [108, 48, 12, 0]);
+});
+
+test('what flies towards the camera never fills the view, what stands on the road keeps its size', () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  const parts = createPartPool({ scene, camera }, { block: new THREE.BoxGeometry(1, 1, 1) }, new THREE.MeshBasicMaterial(), 4);
+  const [batch] = scene.children;
+  const matrix = new THREE.Matrix4();
+  const degreesAt = (distance, add) => {
+    parts.begin();
+    add('block', matrix.makeTranslation(0, 0, -distance), new THREE.Color());
+    parts.end();
+    return (THREE.MathUtils.RAD2DEG * 2 * Math.atan((batch.getMatrixAt(0, matrix).getMaxScaleOnAxis() * Math.sqrt(0.75)) / distance));
+  };
+  for (const distance of [0.3, 1, 3]) assert.ok(degreesAt(distance, parts.addFlying) < 23);
+  assert.ok(degreesAt(1, parts.add) > 70);
+  assert.ok(Math.abs(degreesAt(10, parts.addFlying) - degreesAt(10, parts.add)) < 0.01);
+});
+
+function driveThroughTraffic(seconds, boost, phase = 'running') {
   const events = createEvents();
   const track = createTrack();
   const hits = [];
-  events.on('impact', (hit) => hits.push(hit));
-  const ctx = { scene: new THREE.Scene(), track, events, particles: { emit() {} } };
+  for (const name of ['impact', 'nearMiss']) events.on(name, (hit) => hits.push({ name, ...hit }));
+  const ctx = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), track, events, assets, particles: { emit() {} } };
   const hazards = createHazards(ctx);
   const player = createPlayer();
   placePlayer(player, track, { s: 150, speed: CAR.cruiseSpeed });
-  const run = { phase: 'running', difficulty: 1 };
+  const run = { phase, difficulty: 1 };
   const controls = { steer: 0, throttle: 1, brake: 0, handbrake: false, boost };
   let slowest = Infinity;
   for (let i = 0; i < seconds * 60; i++) {
@@ -188,11 +287,18 @@ function driveThroughTraffic(seconds, boost) {
 }
 
 test('driving blindly hits both kinds of obstacle and never gets stuck', () => {
-  const { hits, player, slowest } = driveThroughTraffic(60, true);
+  const { hits: events, player, slowest } = driveThroughTraffic(60, true);
+  const hits = events.filter(({ name }) => name === 'impact');
   assert.ok(hits.some(({ heavy }) => heavy) && hits.some(({ heavy }) => !heavy));
   assert.ok(hits.every(({ strength }) => strength > 0 && strength <= 1));
   assert.ok(slowest > 8, `${slowest}`);
   assert.ok(player.s > 150 + 60 * 25, `${player.s}`);
+});
+
+test('after the run obstacles give way to the car without a crash or a near miss', () => {
+  const { hits, player } = driveThroughTraffic(25, false, 'over');
+  assert.deepEqual(hits, []);
+  assert.ok(player.speed > CAR.cruiseSpeed * 0.95, `${player.speed}`);
 });
 
 test('an obstacle that was hit is moved out of the car, never off the road', () => {

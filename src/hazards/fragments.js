@@ -5,13 +5,15 @@ const CAPACITY = 220;
 const BOUNCE = 0.22;
 const FRICTION = 0.6;
 const FADE_TIME = 0.4;
-const WHITE = new THREE.Color(1, 1, 1);
+const DUSTY = new THREE.Color(0.72, 0.69, 0.63);
+/** Scanned lumps that masonry breaks into. */
+export const LUMPS = ['chunkConcrete', 'chunkMortar', 'chunkStone', 'chunkBrick'];
 
 /** Loose stones and shards with simple ballistic motion, drawn until they fade. */
 export function createFragments({ particles }, parts) {
   const pool = Array.from({ length: CAPACITY }, () => ({
     life: 0,
-    mesh: 'stone0',
+    mesh: LUMPS[0],
     position: new THREE.Vector3(),
     velocity: new THREE.Vector3(),
     scale: new THREE.Vector3(),
@@ -19,7 +21,7 @@ export function createFragments({ particles }, parts) {
     axis: new THREE.Vector3(),
     spin: 0,
     radius: 0,
-    puff: false,
+    puff: null,
   }));
   const turn = new THREE.Quaternion();
   const matrix = new THREE.Matrix4();
@@ -35,8 +37,8 @@ export function createFragments({ particles }, parts) {
     piece.velocity.z *= FRICTION;
     piece.spin *= FRICTION;
     if (!piece.puff) return;
-    piece.puff = false;
-    particles.emit('dust', piece.position, still, puffOptions);
+    particles.emit(piece.puff, piece.position, still, puffOptions);
+    piece.puff = null;
   };
 
   const step = (piece, dt) => {
@@ -47,18 +49,23 @@ export function createFragments({ particles }, parts) {
   };
 
   return {
-    /** Claims a tumbling piece about `length` metres long; the caller then sets its position and velocity. */
+    /**
+     * Claims a tumbling piece about `length` metres long; the caller then sets its position and velocity, and with `puff` the
+     * particles it throws up when it hits the ground.
+     */
     spawn(mesh, length, life) {
       cursor = (cursor + 1) % CAPACITY;
       const piece = pool[cursor];
       piece.mesh = mesh;
-      piece.scale.set(length, length * (0.7 + Math.random() * 0.3), length * (0.6 + Math.random() * 0.5));
+      const { x, y, z } = parts.bounds(mesh).getSize(size);
+      const unit = length / Math.max(x, y, z);
+      piece.scale.set(unit, unit * (0.8 + Math.random() * 0.4), unit * (0.8 + Math.random() * 0.4));
       piece.quaternion.random();
       piece.axis.randomDirection();
       piece.spin = (1 + Math.random() * 2) / Math.max(0.25, length);
       piece.radius = length * 0.25;
       piece.life = life;
-      piece.puff = false;
+      piece.puff = null;
       return piece;
     },
 
@@ -68,7 +75,7 @@ export function createFragments({ particles }, parts) {
         piece.life -= dt;
         step(piece, dt);
         size.copy(piece.scale).multiplyScalar(Math.min(1, Math.max(0, piece.life) / FADE_TIME));
-        parts.add(piece.mesh, matrix.compose(piece.position, piece.quaternion, size), WHITE);
+        parts.addFlying(piece.mesh, matrix.compose(piece.position, piece.quaternion, size), DUSTY);
       }
     },
 

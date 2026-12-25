@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CAR } from '../config.js';
 import { clamp, lerp } from '../core/math.js';
+import { LUMPS } from './fragments.js';
 
 /**
  * What bursts out when the car hits a material: particle kind, how many at full strength, throw to the sides and up in
@@ -36,14 +37,17 @@ const BURSTS = {
 const CARRIED = [0.12, 0.7];
 const LIGHT_SHARE = 0.55;
 const CONTACT = { height: 0.45, reach: 0.9 };
-const THROWN = { stone: ['stone0', 'stone1'], glass: ['shard'] };
+const THROWN = { stone: LUMPS, glass: ['shard'], wood: ['splinter'] };
 const RING = { puffs: 16, chunks: 12, stones: 9 };
-const SCRAPE_SPEED = 4;
+/** Slower than this many m/s nothing flies off; `sparks`, `grit` and `dust` are particles per second. */
+const SCRAPE = { speed: 4, sparks: 180, grit: 120, dust: 18 };
 /** Darker than the haze behind it, so a falling piece can be spotted from far away. */
 const TRAIL_DUST = 0x4b443c;
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const between = (from, to) => lerp(from, to, Math.random());
+/** Whole particles due in this frame at `rate` per second, right on average. */
+const due = (rate, dt) => Math.floor(rate * dt + Math.random());
 
 /** Debris of collisions and of heavy pieces hitting the road. */
 export function createImpactEffects({ track, particles }, fragments) {
@@ -113,14 +117,14 @@ export function createImpactEffects({ track, particles }, fragments) {
     },
 
     /** A wreck or block sliding along the road at `speed`. */
-    scrape(at, madeOf, speed) {
-      if (speed < SCRAPE_SPEED) return;
+    scrape(at, madeOf, speed, dt) {
+      if (speed < SCRAPE.speed) return;
       position.set(at.x + between(-0.8, 0.8), 0.06, at.z + between(-0.8, 0.8));
       velocity.copy(forward).multiplyScalar(speed * between(0.3, 0.9));
       velocity.y = 0.6;
-      if (madeOf === 'metal') emit('sparks', 3, 2);
-      else emit('grit', 2, 2, 0.03);
-      if (Math.random() < 0.3) emit('dust', 1, 1, 0.6, 1.2);
+      if (madeOf === 'metal') emit('sparks', due(SCRAPE.sparks, dt), 2);
+      else emit('grit', due(SCRAPE.grit, dt), 2, 0.03);
+      emit('dust', due(SCRAPE.dust, dt), 1, 0.6, 1.2);
     },
 
     /** Dust and grit shed by a piece that is coming loose or falling. */

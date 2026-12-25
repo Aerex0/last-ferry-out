@@ -33,7 +33,7 @@ export const OBSTACLES = {
 };
 
 /** Soft obstacles whose parts fly off as rigid pieces, with the mass of one piece in kg. */
-export const LOOSE_MASS = { barricade: 35, cones: 5, sign: 20, crates: 45, poles: 12, rubble: 25 };
+export const LOOSE_MASS = { barricade: 35, cones: 5, sign: 20, crates: 9, poles: 12, rubble: 25 };
 
 export const ZONE_TYPES = {
   downtown: {

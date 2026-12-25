@@ -22,10 +22,19 @@ const beacon = (x, y, z) => [
   placed(made(new THREE.CylinderGeometry(0.085, 0.085, 0.07, 14), 'beacon'), [x, y + 0.17, z], [Math.PI / 2]),
 ];
 
-const sandbag = (x, z, turn) => {
-  const bag = new THREE.SphereGeometry(0.5, 9, 6).scale(0.55, 0.2, 0.32);
-  return placed(made(bag, 'plaster'), [x, 0.09, z], [0, turn, 0.05]);
-};
+/** A filled sack: round in the middle, flat below and pinched at its corners. */
+function sandbag(x, z, turn) {
+  const bag = new THREE.SphereGeometry(1, 16, 10);
+  const { position } = bag.attributes;
+  const swell = (value, power) => Math.sign(value) * Math.abs(value) ** power;
+  for (let i = 0; i < position.count; i++) {
+    const [across, up, along] = [position.getX(i), position.getY(i), position.getZ(i)];
+    const sag = 1 - 0.18 * Math.abs(across) ** 3;
+    position.setXYZ(i, swell(across, 0.55) * 0.29, swell(up, 0.8) * 0.095 * sag + 0.012 * Math.sin(across * 9 + along * 7), swell(along, 0.6) * 0.17);
+  }
+  bag.computeVertexNormals();
+  return placed(made(bag, 'burlap'), [x, 0.085, z], [0, turn, 0.04]);
+}
 
 const barricade = () =>
   join(
@@ -38,15 +47,6 @@ const barricade = () =>
     ]),
     [0.42, 0.78, 1.14].map((y) => stripedBoard(2.4, 0.22, y, 0.04)),
   );
-
-const CONE_HEIGHT = 0.72;
-
-function cone() {
-  const points = [[0.15, 0.03], [0.138, 0.1], [0.115, 0.24], [0.1, 0.33], [0.078, 0.46], [0.067, 0.53], [0.05, 0.63], [0.03, CONE_HEIGHT], [0.001, CONE_HEIGHT]];
-  const body = new THREE.LatheGeometry(points.map(([radius, y]) => new THREE.Vector2(radius, y)), 14);
-  const collar = ([, y]) => (y > 0.24 && y < 0.33) || (y > 0.46 && y < 0.53);
-  return join(made(body, (centre) => (collar(centre) ? 'white' : 'orange')), box('rubber', [0.36, 0.035, 0.36], [0, 0.0175, 0]));
-}
 
 const flat = (surface, outline, y, z) =>
   made(new THREE.ShapeGeometry(new THREE.Shape(outline.map(([x, up]) => new THREE.Vector2(x, up)))).translate(0, y, z), surface);
@@ -85,36 +85,18 @@ function crate() {
   return join(boards, box('cavity', [0.9, 0.9, 0.9], [0, 0.47, 0]));
 }
 
-/** Precast barrier: 3 m long, 0.61 m wide and 0.81 m high. */
-const BARRIER = [[-0.305, 0], [0.305, 0], [0.305, 0.075], [0.125, 0.33], [0.075, 0.81], [-0.075, 0.81], [-0.125, 0.33], [-0.305, 0.075]];
-
-const barrierLength = (length, x = 0, turn = [0, 0, 0]) => placed(profile('concrete', BARRIER, length, 0.012), [x, 0, 0], turn);
-
-const barrierFittings = () => [
-  [-0.8, 0.8].map((x) => box('cavity', [0.42, 0.075, 0.625], [x, 0.0375, 0])),
-  [-1.05, 0, 1.05].map((x) => box('reflector', [0.1, 0.06, 0.02], [x, 0.7, 0.095], [-0.1, 0, 0])),
-  [-1, 1].map((side) => bar('rust', [[side * 1.48, 0.2, 0], [side * 1.6, 0.25, 0], [side * 1.6, 0.42, 0], [side * 1.48, 0.47, 0]], 0.011)),
-];
-
-function wholeBarrier(torn) {
-  return join(barrierLength(2.96), barrierFittings(), beacon(0, 0.81, 0), torn);
-}
-
-function snappedBarrier(torn) {
-  return join(
-    barrierLength(1.4, -0.78, [0.05, 0.12, 0.05]),
-    barrierLength(1.35, 0.8, [-0.04, -0.2, -0.03]),
-    [-0.12, 0, 0.1].map((z) => bar('rust', [[-0.2, 0.5 + z, z], [0.02, 0.62, z * 1.5], [0.24, 0.45 - z, z]], 0.012)),
-    beacon(-1, 0.84, -0.12),
-    beacon(1, 0.8, 0.2),
-    torn,
+/** Half of one side of a broken crate: slats of different lengths on two rails. */
+const cratePanel = () =>
+  join(
+    [[0, 0.96], [0.26, 0.7], [0, 0.82]].map(([from, height], i) =>
+      box(i % 2 ? 'agedWood' : 'wood', [0.155, height, 0.02], [-0.168 + i * 0.168, from + height / 2, 0], [0, 0, (i - 1) * 0.03])),
+    [[0.1, 0.5], [0.9, 0.38]].map(([y, width], i) => box(i ? 'wood' : 'agedWood', [width, 0.11, 0.025], [(width - 0.5) / 2, y, 0.022])),
   );
-}
 
 const TUBE = 0.0242;
 
 /** Collapsed scaffolding across two lanes: 48 mm tube, 225 mm boards, a striped board still lit. */
-function scaffold(torn) {
+function scaffold() {
   const random = createRandom(23);
   const between = (from, to) => from + random() * (to - from);
   const frames = [-3, -1.5, 0.1, 1.6, 3].map((x, i) => {
@@ -140,17 +122,15 @@ function scaffold(torn) {
     placed(join(stripedBoard(2.4, 0.22, 0, 0)), [1.5, 0.45, 0.98], [-0.1, -0.06, 0.1]),
     beacon(-2.7, 0.95, 0.92),
     beacon(2.6, 0.78, 0.94),
-    torn,
   );
 }
 
-export const createRoadwork = (torn) => ({
+export const createRoadwork = () => ({
   barricade: barricade(),
-  cone: cone(),
   sign: warningSign(),
   crate: crate(),
+  cratePanel: cratePanel(),
   tube: bar('steel', [[-0.5, 0, 0], [0.5, 0, 0]], 1, 8),
-  jersey0: wholeBarrier(torn.corner),
-  jersey1: snappedBarrier(torn.crumbs),
-  scaffold: scaffold(torn.spill),
+  beacon: join(beacon(0, 0, 0)),
+  scaffold: scaffold(),
 });

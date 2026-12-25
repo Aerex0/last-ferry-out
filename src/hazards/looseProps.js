@@ -182,12 +182,8 @@ export function createLooseProps(track, parts, models) {
 
   const draw = ({ piece, body, life }) => {
     scale.setScalar(Math.min(1, life / LOOSE.shrink));
-    matrix.compose(
-      position.copy(body.interpolatedPosition),
-      quaternion.copy(body.interpolatedQuaternion),
-      scale,
-    );
-    parts.add(piece.mesh, matrix.multiply(piece.drawn), piece.color);
+    matrix.compose(position.copy(body.interpolatedPosition), quaternion.copy(body.interpolatedQuaternion), scale);
+    parts.addFlying(piece.mesh, matrix.multiply(piece.drawn), piece.color);
   };
 
   return {
