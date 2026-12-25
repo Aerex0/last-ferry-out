@@ -14,7 +14,7 @@ import { createSunShafts } from './sunShafts.js';
 
 /** High smooths edges with real samples and shades contacts, medium filters the edges, low keeps only the essentials. */
 const DETAIL = {
-  high: { samples: 4, supersampling: 1.25, without: {} },
+  high: { samples: 4, supersampling: 1, without: {} },
   medium: { samples: 0, supersampling: 1, without: { contact: 0 } },
   low: { samples: 0, supersampling: 1, without: { contact: 0, travel: 0, fringe: 0, shafts: 0, haze: 0, rain: 0 } },
 };
@@ -90,10 +90,7 @@ export function createPostProcessing(ctx) {
       if (everything || levels.contact > 0) occlusion.render(atmosphere);
       composite.render(display.image, levels, atmosphere, everything);
       display.render(levels.frame, everything);
-      if (everything) {
-        presented = true;
-        document.documentElement.classList.add('ready');
-      }
+      presented = true;
     },
   };
 }

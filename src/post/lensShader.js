@@ -11,7 +11,7 @@ export const LENS = /* glsl */ `
     float far = smoothstep(0.0125, 0.005, closeness);
     float ripple = sin(uv.y * 310.0 - time * 9.0 + sin(uv.x * 37.0 + time * 1.7) * 2.5);
     float sway = sin(uv.x * 90.0 + uv.y * 140.0 + time * 5.0);
-    return vec2(ripple * 0.0008 + sway * 0.0004, ripple * 0.0005) * band * far * haze;
+    return vec2(ripple * 0.0003 + sway * 0.0002, ripple * 0.0006) * band * far * haze;
   }
 
   // Cells in (angle, log radius) around the picture centre, so that drops stream outwards and grow as they go.
