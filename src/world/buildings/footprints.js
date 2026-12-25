@@ -14,8 +14,8 @@ const PLANS = {
   ],
   /** Two wings reaching the street around an open court. */
   court: (depth, width) => [
-    [-depth / 2, -width / 2], [-depth / 2, -width * 0.18], [-depth * 0.08, -width * 0.18], [-depth * 0.08, width * 0.18],
-    [-depth / 2, width * 0.18], [-depth / 2, width / 2], [depth / 2, width / 2], [depth / 2, -width / 2],
+    [-depth / 2, -width / 2], [-depth / 2, -width * 0.12], [-depth * 0.08, -width * 0.12], [-depth * 0.08, width * 0.12],
+    [-depth / 2, width * 0.12], [-depth / 2, width / 2], [depth / 2, width / 2], [depth / 2, -width / 2],
   ],
   /** Notched slab: a tall recess in the street front and the back. */
   notched: (depth, width) => [
@@ -78,7 +78,10 @@ function roundCorners(corners, radius, steps) {
 
 export const planCorners = ({ plan, depth, width, radius = 0, steps = 3 }) => roundCorners(PLANS[plan](depth, width), radius, steps);
 
-/** Window bays around the outline: ends, normals (smooth over shallow turns) and wall u of the start. */
+/**
+ * Window bays around the outline: ends, normals (smooth over shallow turns), the side of the outline they belong to, wall u of the start,
+ * which counts from the first bay of the street front, and whether it is part of that front.
+ */
 export function planBays(corners) {
   const count = corners.length;
   const faces = corners.map((corner, i) => outward(corner, corners[(i + 1) % count]));
@@ -102,13 +105,30 @@ export function planBays(corners) {
         normalA: piece === 0 ? startNormal : faces[i],
         normalB: piece === pieces - 1 ? endNormal : faces[i],
         normal: faces[i],
-        u: bays.length * BAY,
+        edge: i,
         wide: length / pieces > 1.9,
+        isFront: faces[i][0] < -0.8 && length / pieces > 1.9,
         visible: faces[i][0] < 0.5,
       });
     }
   });
+  const first = Math.max(0, bays.findIndex(({ isFront }) => isFront));
+  bays.forEach((bay, i) => {
+    bay.u = (i - first) * BAY;
+  });
   return bays;
+}
+
+/** The tiers of a building from the ground up: { tier, corners, bays, base }, `base` being the lowest floor of each. */
+export function layoutTiers({ tiers, balconies }) {
+  let base = 0;
+  return tiers.map((tier) => {
+    const corners = planCorners(tier).map(([x, z]) => [x + (tier.x ?? 0), z + (tier.z ?? 0)]);
+    const bays = planBays(corners).map((bay, i) => ({ ...bay, balcony: balconies > 0 && i % balconies === 1 }));
+    const layout = { tier, corners, bays, base };
+    base += tier.floors;
+    return layout;
+  });
 }
 
 /** Moves every wall inward by `distance`. */

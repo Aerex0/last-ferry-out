@@ -1,14 +1,16 @@
+import { SHOP_BAYS } from './shopfronts.js';
 import { BAY, FLOOR, PART } from './surface.js';
 
-/** Openings match the panes painted by facadeTexture.js: [s0, s1, t0, t1] inside one bay. */
+/** Where the facade photos show glass: [s0, s1, t0, t1] inside one bay. */
 const OPENINGS = {
   stone: [[0.281, 0.719, 0.203, 0.8125]],
   ribbon: [[0.02, 0.98, 0.453, 0.891]],
   brick: [[0.14, 0.422, 0.25, 0.8125], [0.578, 0.86, 0.25, 0.8125]],
+  warehouse: [[0.167, 0.833, 0.25, 0.875]],
   shop: [[0.0625, 0.9375, 0.11, 0.72]],
 };
 const SEEN_FROM_ABOVE = 7;
-const RECESS = { stone: 0.42, ribbon: 0.6, brick: 0.3, shop: 0.7 };
+const RECESS = { stone: 0.42, ribbon: 0.6, brick: 0.3, warehouse: 0.34, shop: 0.7 };
 
 const contact = (y) => 0.62 + 0.38 * Math.min(1, y / 3);
 
@@ -23,7 +25,19 @@ function createWallMap({ a, b, normalA, normalB, u }, floor) {
   return { point, uv, normals: [normalA, normalB, normalB, normalA] };
 }
 
-export function createReliefWriter(surface, random) {
+/** What covers the walls of a floor: shop windows at street level, if the building has shops. */
+export const styleOf = ({ shops, style }, floor) => (floor === 0 && shops ? 'shop' : style);
+
+/** The ledges around one tier: the floor they belong to, their height within it, how far they stand out and how tall they are. */
+export function ledgesOf({ style }, { tier, base }, near) {
+  const top = base + tier.floors - 1;
+  const ledges = [{ floor: top, t: 0.97, reach: style === 'glass' ? 0.25 : 0.75, height: 0.75 }];
+  if (near && base === 0 && style !== 'glass') ledges.push({ floor: 0, t: 0.96, reach: 0.45, height: 0.4 });
+  if (near && style === 'stone' && tier.floors > 4) ledges.push({ floor: top - 1, t: 0.95, reach: 0.35, height: 0.3 });
+  return ledges;
+}
+
+export function createReliefWriter(surface) {
   /** Rectangle facing outward at one depth. */
   const face = (wall, s0, s1, t0, t1, depth, part, shade) => {
     const corners = [[s0, t0], [s1, t0], [s1, t1], [s0, t1]];
@@ -99,8 +113,11 @@ export function createReliefWriter(surface, random) {
     },
     brick(wall, bay, floor) {
       for (const [s0, s1] of OPENINGS.brick) ledge(wall, [s0 - 0.03, s1 + 0.03, 0.2, 0.245], 0, 0.2, PART.trim);
-      if (floor > 0 && bay.fireEscape) fireEscape(wall, floor);
-      else if (floor > 0 && bay.balcony) balcony(wall);
+      if (floor > 0 && bay.balcony) balcony(wall);
+    },
+    warehouse(wall) {
+      ledge(wall, [0.13, 0.87, 0.19, 0.25], 0, 0.22, PART.trim);
+      post(wall, [-0.1, 0.1, 0, 1], 0, 0.3, PART.facade);
     },
   };
 
@@ -108,21 +125,6 @@ export function createReliefWriter(surface, random) {
     block(wall, [0.06, 0.94, 0, 0.05], 0, 1.25, PART.concrete, 0.95);
     ledge(wall, [0.06, 0.94, 0.28, 0.305], 1.17, 1.25, PART.metal);
     for (let s = 0.06; s <= 0.95; s += 0.16) face(wall, s, s + 0.02, 0.05, 0.28, 1.23, PART.metal, 0.9);
-  };
-
-  const fireEscape = (wall, floor) => {
-    block(wall, [-0.15, 1.15, 0.12, 0.145], 0, 1.2, PART.metal, 0.8);
-    ledge(wall, [-0.15, 1.15, 0.4, 0.42], 1.15, 1.2, PART.metal, 0.8);
-    for (const s of [-0.15, 0.2, 0.78, 1.13]) face(wall, s, s + 0.02, 0.14, 0.41, 1.2, PART.metal, 0.8);
-    const [from, to] = floor % 2 ? [0.1, 0.9] : [0.9, 0.1];
-    const treads = [wall.point(from, 0.14, 0.4), wall.point(from, 0.14, 1), wall.point(to, 1.12, 1), wall.point(to, 1.12, 0.4)];
-    const uvs = treads.map((_, i) => [i, floor]);
-    surface.polygon(treads, uvs, PART.metal, 0.8);
-    surface.polygon([...treads].reverse(), uvs, PART.metal, 0.5);
-  };
-
-  const airConditioner = (wall, [s0, , t0]) => {
-    block(wall, [s0 + 0.03, s0 + 0.24, t0 + 0.02, t0 + 0.19], -0.1, 0.42, PART.metal, 0.95);
   };
 
   return {
@@ -141,12 +143,11 @@ export function createReliefWriter(surface, random) {
         for (const pane of openings) opening(wall, pane, RECESS[style]);
       }
       if (style === 'shop') {
-        post(wall, [-0.05, 0.05, 0, 0.99], 0, 0.3, PART.trim, 0.9);
-        ledge(wall, [0.03, 0.97, 0.75, 0.96], 0, 0.22, PART.facade);
+        if (Math.round(bay.u / BAY) % SHOP_BAYS === 0) post(wall, [-0.05, 0.05, 0, 0.99], 0, 0.3, PART.trim, 0.9);
+        ledge(wall, [0, 1, 0.75, 0.96], 0, 0.22, PART.facade);
         return;
       }
       dress[style](wall, bay, floor);
-      if (style !== 'glass' && random() < 0.13) airConditioner(wall, openings[0]);
     },
 
     /** Projecting ledge around the top of a floor; `t` is its height within the floor. */
@@ -167,7 +168,7 @@ export function createReliefWriter(surface, random) {
     /** Surface description of one bay for tornPatch. */
     patch(bay, floor) {
       const wall = createWallMap(bay, floor);
-      return (s, t) => ({ point: wall.point(s, t, 0), normal: s < 0.5 ? bay.normalA : bay.normalB, uv: wall.uv(s, t) });
+      return (s, t) => ({ point: wall.point(s, t, 0), normal: s < 0.5 ? bay.normalA : bay.normalB, uv: wall.uv(s, t), shade: 1 });
     },
   };
 }

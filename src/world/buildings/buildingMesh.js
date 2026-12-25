@@ -1,24 +1,30 @@
-import { createRandom } from '../../core/math.js';
-import { createDamageField } from './damage.js';
-import { createReliefWriter } from './facadeRelief.js';
-import { insetPlan, insideDistance, planBays, planCorners } from './footprints.js';
+import { createRandom, lerp } from '../../core/math.js';
+import { writeBrokenSlab } from './brokenSlab.js';
+import { createDamageField, lowestOver } from './damage.js';
+import { createReliefWriter, ledgesOf, styleOf } from './facadeRelief.js';
+import { insideDistance, layoutTiers, planBays } from './footprints.js';
+import { createRebar } from './rebar.js';
 import { addRoofscape } from './roofscape.js';
-import { createSurface, FLOOR, PART } from './surface.js';
+import { createRoomWriter, shadeInside, WOUND_VIEW } from './rooms.js';
+import { chance, createSections } from './sections.js';
+import { createSurface, FLOOR, LEDGE_ROOM, LOOSE, PART, ROOF_GRID, SLAB, TORN_BELOW, WALL, WALL_GRID } from './surface.js';
 import { emitTornPatch } from './tornPatch.js';
 
-const SECTION_COUNT = 3;
-const WALL = 0.38;
-const SLAB = 0.32;
-const ROOM_DEPTH = 4.4;
-const WOUND_VIEW = 4.2;
+/** Floors outlast the front by this many metres. */
+const FLOOR_REACH = [0.4, 2.8];
+/** Floors break off in small steps up to this far from the break itself; elsewhere they just end out of sight. */
+const RAGGED = 1.6;
 const UNSEEN_TOPS = 9;
-const DETAIL = { near: { wall: 4, slab: 1.35, room: 3 }, far: { wall: 2, slab: 3, room: 1 } };
+const DETAIL = { near: { wall: WALL_GRID, slab: ROOF_GRID, room: 3 }, far: { wall: 2, slab: 3, room: 1 } };
+/** Plates that broke off the edge of a floor and hang from their steel: how many per metre of edge, and how far apart at least. */
+const PLATE = { share: 0.3, spacing: 2.4, width: [1.1, 2.6], reach: [0.7, 2.3], turn: [0.75, 1.5] };
 
 const push = (point, direction, distance) => point.map((value, i) => value + direction[i] * distance);
+const distanceTo = (a, b) => Math.hypot(...a.map((value, i) => value - b[i]));
 
 /**
  * Builds one damaged building as a single geometry, street side at -x.
- * spec: { style, tiers: [{ plan, depth, width, radius, steps, floors, x, z, roof }], wounds, shears, seed, shops, balconies, fireEscape }
+ * spec: { style, tiers: [{ plan, depth, width, radius, steps, floors, x, z, roof }], wounds, shears, seed, shops, balconies }
  */
 export function createBuilding(spec, level) {
   const detail = DETAIL[level];
@@ -26,39 +32,23 @@ export function createBuilding(spec, level) {
   const random = createRandom(spec.seed);
   const field = createDamageField(spec);
   const surface = createSurface();
-  const relief = createReliefWriter(surface, random);
-  const totalFloors = spec.tiers.reduce((sum, tier) => sum + tier.floors, 0);
-  const sectionFloors = Math.ceil(totalFloors / SECTION_COUNT);
+  const relief = createReliefWriter(surface);
+  const rebar = createRebar(surface, random);
+  const sectionAt = createSections(spec);
+  const floorReach = (y) => lerp(...FLOOR_REACH, chance(y, spec.seed));
+  const writeRooms = createRoomWriter(surface, spec, { field, floorReach, cells: detail.room, near, rebar });
 
   const enterFloor = (floor) => {
-    const index = Math.min(SECTION_COUNT - 1, Math.floor(floor / sectionFloors));
-    surface.setSection(index * sectionFloors * FLOOR, index);
+    const { index, foot } = sectionAt(floor);
+    surface.setSection(foot, index);
   };
 
-  /** Lowest field value over a wall panel, sampled coarsely. */
-  const woundNear = ([ax, az], [bx, bz], y0, y1) => {
-    let least = Infinity;
-    for (const t of [0, 0.5, 1]) for (const v of [0, 0.5, 1]) least = Math.min(least, field(ax + (bx - ax) * t, y0 + (y1 - y0) * v, az + (bz - az) * t));
-    return least;
-  };
-
-  const rebar = (point, direction) => {
-    const length = 0.6 + random() * 1.5;
-    const bend = push(point, [direction[0], -0.15 - random() * 0.5, direction[2]], length * 0.55);
-    const tip = push(bend, [direction[0] * 0.4 + random() - 0.5, random() * 1.4 - 1, direction[2] * 0.4 + random() - 0.5], length * 0.6);
-    const width = 0.05;
-    for (const [from, to] of [[point, bend], [bend, tip]]) {
-      const lifted = [push(from, [0, 1, 0], width), push(to, [0, 1, 0], width)];
-      const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
-      surface.polygon([from, to, lifted[1], lifted[0]], uvs, PART.rebar);
-      surface.polygon([to, from, lifted[0], lifted[1]], uvs, PART.rebar);
-    }
-  };
+  const woundNear = (a, b, y0, y1) => lowestOver(field, a, b, y0, y1);
 
   const hangingSheet = (point, outward) => {
     const along = [-outward[2], 0, outward[0]];
-    const width = 0.8 + random() * 1.5;
-    const drop = 1.2 + random() * 2.6;
+    const width = 0.7 + random() * 0.8;
+    const drop = 1.2 + random() * 1.8;
     const swing = 0.2 + random() * 1.1;
     const twist = (random() - 0.5) * 0.9;
     const top = [point, push(point, along, width)];
@@ -67,26 +57,27 @@ export function createBuilding(spec, level) {
     for (const [high, low] of [[top, middle], [middle, foot]]) {
       const sheet = [low[0], low[1], high[1], high[0]];
       const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
-      surface.polygon(sheet, uvs, PART.curtain);
-      surface.polygon([...sheet].reverse(), uvs, PART.curtain);
+      surface.polygon(sheet, uvs, PART.curtain + LOOSE);
+      surface.polygon([...sheet].reverse(), uvs, PART.curtain + LOOSE);
     }
   };
 
   const tornWall = (bay, floor) => {
     emitTornPatch(surface, {
       columns: detail.wall, rows: detail.wall, at: relief.patch(bay, floor), field, thickness: WALL,
-      part: PART.facade, cutPart: PART.concrete, shade: 1, doubleSided: PART.interior,
-      onCut(from, _to, outward) {
+      part: PART.facade, cutPart: PART.broken, doubleSided: PART.interior, isRagged: () => near,
+      onCut(from, to, outward) {
         if (!near) return;
-        if (random() < 0.05) rebar(from, outward);
-        if (field(from[0], from[1] - 0.5, from[2]) < 0 && random() < 0.09) hangingSheet(from, outward);
+        const length = distanceTo(from, to);
+        if (random() < 0.1 * length) rebar(from, outward);
+        if (field(from[0], from[1] - 0.5, from[2]) < 0 && random() < 0.07 * length) hangingSheet(from, outward);
       },
     });
   };
 
   const wallBay = (bay, floor, style) => {
     const least = woundNear(bay.a, bay.b, floor * FLOOR, (floor + 1) * FLOOR);
-    if (least < 0.25) tornWall(bay, floor);
+    if (least < TORN_BELOW) tornWall(bay, floor);
     else relief.bay(bay, floor, style);
   };
 
@@ -100,8 +91,8 @@ export function createBuilding(spec, level) {
       }
     };
     for (let floor = base; floor < base + floors; floor++) {
-      const torn = woundNear(bay.a, bay.b, floor * FLOOR, (floor + 1) * FLOOR) < 0.25;
-      if (torn || floor % sectionFloors === 0) {
+      const torn = woundNear(bay.a, bay.b, floor * FLOOR, (floor + 1) * FLOOR) < TORN_BELOW;
+      if (torn || sectionAt(floor).isFirst) {
         flush(floor);
         start = floor;
       }
@@ -114,65 +105,69 @@ export function createBuilding(spec, level) {
     flush(base + floors);
   };
 
+  /** Bars stick out side by side wherever concrete broke. */
+  const rebarAlong = (from, to, direction) => {
+    const bars = Math.floor(distanceTo(from, to) / 0.45 + random());
+    for (let i = 0; i < bars; i++) if (random() < 0.7) rebar(from.map((value, axis) => value + ((to[axis] - value) * (i + 0.5)) / bars), direction);
+  };
+
+  const between = ([from, to]) => lerp(from, to, random());
+
+  /** Broken plates hang from the edge of a floor by their steel. */
+  const hangPlates = (edges) => {
+    const hung = [];
+    for (const { middle, outward, length } of edges) {
+      if (random() > PLATE.share * length || hung.some((other) => distanceTo(other, middle) < PLATE.spacing)) continue;
+      hung.push(middle);
+      const [width, turn] = [between(PLATE.width), between(PLATE.turn)];
+      const along = [-outward[2], 0, outward[0]];
+      const [down, back] = [[Math.cos(turn), -Math.sin(turn)], [Math.sin(turn), Math.cos(turn)]].map(([out, up]) => [outward[0] * out, up, outward[2] * out]);
+      const place = (share, depth, drop) => push(push(push(middle, along, (share - 0.5) * width), down, depth), back, -drop);
+      writeBrokenSlab(surface, place, { root: 0.12, reach: PLATE.reach }, random, rebar);
+    }
+  };
+
   const slab = (corners, y, { roof = false } = {}) => {
     const xs = corners.map(([x]) => x);
     const zs = corners.map(([, z]) => z);
     const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
     const columns = Math.ceil((x1 - x0) / detail.slab);
     const rows = Math.ceil((z1 - z0) / detail.slab);
-    const sagging = (x, z) => {
-      const distance = Math.min(3.2, Math.max(0, field(x, y, z)));
-      const edge = 1 - distance / 3.2;
-      return edge * edge * (0.5 + 0.9 * Math.abs(Math.sin(x * 0.4 + z * 0.31 + y)));
-    };
+    const reach = roof ? 0 : floorReach(y);
+    const edges = [];
     emitTornPatch(surface, {
       columns, rows,
+      isRagged: ([x, , z]) => near && Math.abs(field(x, y, z) + reach) < RAGGED,
       at(s, t) {
         const x = x0 + (x1 - x0) * s;
         const z = z1 + (z0 - z1) * t;
-        return { point: [x, y - sagging(x, z), z], normal: [0, 1, 0], uv: [x, z] };
+        return { point: [x, y, z], normal: [0, 1, 0], uv: [x, z], shade: roof ? 0.95 : shadeInside(corners, x, z) };
       },
-      field([x, , z]) {
-        const broken = field(x, y, z);
-        const useful = roof ? broken : Math.min(broken, WOUND_VIEW - broken);
+      field(x, _height, z) {
+        const front = field(x, y, z);
+        const useful = roof ? front : Math.min(front + reach, WOUND_VIEW - front);
         return Math.min(useful, insideDistance(corners, x, z) - 0.06);
       },
-      thickness: SLAB, part: y > UNSEEN_TOPS && !near ? null : PART.concrete, cutPart: PART.concrete, shade: 0.95, doubleSided: PART.concrete,
-      onCut(from) {
-        if (!near || random() > 0.2 || field(from[0], y, from[2]) > 0.4) return;
-        const angle = random() * Math.PI * 2;
-        rebar(push(from, [0, -1, 0], SLAB * 0.5), [Math.cos(angle), 0, Math.sin(angle)]);
+      thickness: SLAB, part: y > UNSEEN_TOPS && !near ? null : PART.concrete, cutPart: PART.broken, doubleSided: PART.concrete,
+      onCut(from, to) {
+        if (!near || field(from[0], y, from[2]) + reach > 0.4) return;
+        const length = distanceTo(from, to) || 1;
+        const across = [(to[2] - from[2]) / length, 0, (from[0] - to[0]) / length];
+        const side = field(from[0] + across[0], y, from[2] + across[2]) < field(from[0], y, from[2]) ? 1 : -1;
+        const outward = across.map((value) => value * side);
+        rebarAlong(push(from, [0, -1, 0], SLAB * 0.5), push(to, [0, -1, 0], SLAB * 0.5), outward);
+        edges.push({ middle: from, outward, length });
       },
     });
-  };
-
-  const roomWall = ([ax, az], [bx, bz], y) => {
-    const least = woundNear([ax, az], [bx, bz], y, y + FLOOR);
-    if (least > WOUND_VIEW) return;
-    const length = Math.hypot(bx - ax, bz - az) || 1;
-    const normal = [-(bz - az) / length, 0, (bx - ax) / length];
-    const start = ax * 1.7 + az;
-    emitTornPatch(surface, {
-      columns: detail.room, rows: detail.room, field, thickness: 0.16,
-      at: (s, t) => ({ point: [ax + (bx - ax) * s, y + FLOOR * t, az + (bz - az) * s], normal, uv: [start + length * s, y + FLOOR * t] }),
-      part: PART.interior, cutPart: PART.concrete, shade: 0.9, doubleSided: PART.interior,
-    });
-  };
-
-  const rooms = (corners, bays, y) => {
-    const core = insetPlan(corners, ROOM_DEPTH);
-    core.forEach((corner, i) => roomWall(corner, core[(i + 1) % core.length], y));
-    bays.forEach(({ a, normalA }, i) => {
-      if (i % 2 === 0) roomWall([a[0] - normalA[0] * 0.3, a[1] - normalA[2] * 0.3], [a[0] - normalA[0] * ROOM_DEPTH, a[1] - normalA[2] * ROOM_DEPTH], y);
-    });
+    hangPlates(edges);
   };
 
   const isDamaged = (corners, y) => corners.some(([x, z]) => field(x, y, z) < 1) || planBays(corners).some(({ a }) => field(a[0], y, a[1]) < 1);
 
-  const tierFloor = (tier, bays, corners, floor, local, isBase) => {
+  const tierFloor = ({ tier, bays, corners, base }, floor) => {
     enterFloor(floor);
     const y = floor * FLOOR;
-    const style = isBase && local === 0 && spec.shops ? 'shop' : spec.style;
+    const style = styleOf(spec, floor);
     if (near) {
       for (const bay of bays) {
         if (bay.visible) wallBay(bay, floor, style);
@@ -181,40 +176,28 @@ export function createBuilding(spec, level) {
     }
     if (isDamaged(corners, y + FLOOR * 0.5) || isDamaged(corners, y)) {
       if (floor > 0) slab(corners, y);
-      if (near || local % 2 === 0) rooms(corners, bays, y);
+      const isTop = floor === base + tier.floors - 1;
+      if (near || (floor - base) % 2 === 0) writeRooms(corners, bays, { floor, ceilingReach: isTop ? 0 : floorReach(y + FLOOR) });
     }
   };
 
-  const ledges = (tier, bays, base, isBase) => {
-    const ledge = (floor, t, reach, height) => {
+  const ledges = ({ tier, bays, base }) => {
+    for (const { floor, t, reach, height } of ledgesOf(spec, { tier, base }, near)) {
       enterFloor(floor);
-      for (const bay of bays) {
-        const y = (floor + t) * FLOOR;
-        if (woundNear(bay.a, bay.b, y - 0.6, y + 0.6) > 0.6) relief.cornice(bay, floor, t, reach, height);
-      }
-    };
-    const top = base + tier.floors - 1;
-    ledge(top, 0.97, spec.style === 'glass' ? 0.25 : 0.75, 0.75);
-    if (near && isBase && spec.style !== 'glass') ledge(0, 0.96, 0.45, 0.4);
-    if (near && spec.style === 'stone' && tier.floors > 4) ledge(top - 1, 0.95, 0.35, 0.3);
+      const y = (floor + t) * FLOOR;
+      for (const bay of bays) if (woundNear(bay.a, bay.b, y - LEDGE_ROOM, y + LEDGE_ROOM) > LEDGE_ROOM) relief.cornice(bay, floor, t, reach, height);
+    }
   };
 
-  let base = 0;
-  spec.tiers.forEach((tier, index) => {
-    const shift = ([x, z]) => [x + (tier.x ?? 0), z + (tier.z ?? 0)];
-    const corners = planCorners(tier).map(shift);
-    const bays = planBays(corners);
-    bays.forEach((bay, i) => {
-      bay.balcony = spec.balconies > 0 && i % spec.balconies === 1;
-      bay.fireEscape = spec.fireEscape === i;
-    });
+  for (const layout of layoutTiers(spec)) {
+    const { tier, corners, bays, base } = layout;
     if (!near) for (const bay of bays) farColumn(bay, base, tier.floors);
-    for (let local = 0; local < tier.floors; local++) tierFloor(tier, bays, corners, base + local, local, index === 0);
-    base += tier.floors;
-    enterFloor(base - 1);
-    slab(corners, base * FLOOR, { roof: true });
-    ledges(tier, bays, base - tier.floors, index === 0);
-    addRoofscape(surface, tier.roof ?? [], base * FLOOR, field);
-  });
+    const top = base + tier.floors;
+    for (let floor = base; floor < top; floor++) tierFloor(layout, floor);
+    enterFloor(top - 1);
+    slab(corners, top * FLOOR, { roof: true });
+    ledges(layout);
+    addRoofscape(surface, tier.roof ?? [], top * FLOOR, field);
+  }
   return surface.toGeometry();
 }
