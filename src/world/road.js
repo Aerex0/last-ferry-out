@@ -1,5 +1,6 @@
 import { VIEW } from '../config.js';
 import { lerp, smoothstep } from '../core/math.js';
+import { opensToSea } from './landmarks/landmarkPlan.js';
 import { createRibbon } from './ribbon.js';
 import { createRoadMaterial } from './roadMaterial.js';
 import { LEGS, legAt, waterDepthAt } from './route.js';
@@ -29,12 +30,13 @@ const PROFILE = [
   point(120, 0.1),
 ];
 
-/** Surface at s; open-air zones melt into each other, tunnel mouths are a clean cut. */
-function surfaceAt(s) {
+/** Surface at s; open-air zones melt into each other, tunnel mouths are a clean cut, and the quay ends where the houses begin again. */
+export function surfaceAt(s) {
   const { leg, index, start, end } = legAt(s);
   const own = SURFACE[leg.zone];
   const next = SURFACE[LEGS[(index + 1) % LEGS.length].zone];
   const previous = SURFACE[LEGS[(index + LEGS.length - 1) % LEGS.length].zone];
+  if (opensToSea(s) || opensToSea(end)) return SURFACE.harbor;
   if (own === SURFACE.tunnel) return own;
   if (next !== SURFACE.tunnel) return lerp(own, (own + next) / 2, smoothstep(end - SURFACE_BLEND, end, s));
   if (index > 0 && previous !== SURFACE.tunnel) return lerp((own + previous) / 2, own, smoothstep(start, start + SURFACE_BLEND, s));
