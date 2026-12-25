@@ -1,5 +1,6 @@
 import { SIGNALS } from '../input/signals.js';
 import { createElement } from './dom.js';
+import { moveFocus } from './menuFocus.js';
 import { createPauseMenu } from './pauseMenu.js';
 import { createResultsScreen } from './resultsScreen.js';
 import { loadSettings, saveSettings } from './settings.js';
@@ -22,7 +23,7 @@ export function createScreens(root, { events, run, onStart, onContinue }) {
   };
 
   const title = createTitleScreen({ run, onStart });
-  const results = createResultsScreen({ run, onStart, onContinue });
+  const results = createResultsScreen({ run, events, onStart, onContinue });
   const pause = createPauseMenu({
     events,
     settings,
@@ -57,6 +58,7 @@ export function createScreens(root, { events, run, onStart, onContinue }) {
 
   window.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (moveFocus(root, event)) return;
     const onControl = event.target.closest?.('button, input');
     if (event.repeat) {
       if (onControl && CONFIRM_KEYS.includes(event.code)) event.preventDefault();
