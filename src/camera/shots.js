@@ -4,6 +4,9 @@ const LOOK_BACK = { distance: 5.9, height: 1.6, ahead: -24, lookHeight: 2.2, fov
 const ORBIT = { angle: 0.66, sway: 0.2, swayRate: 0.17, distance: 8.9, height: 0.95, lookHeight: 0.75, fov: 36, aside: 0.24 };
 const CAUGHT = { ahead: 13, side: 5, height: 1.6, rise: 2.6, drift: 3, lookBehind: 8, lookHeight: 3, fov: 56 };
 
+/** Metres from the car along the road, and metres right of the road's middle: the car on the left, the ferry behind it. */
+const ARRIVED = { behind: 8.6, x: 2.9, height: 2.05, ahead: 52, lookX: -26, lookHeight: 4.2, fov: 42, sway: 0.5, swayRate: 0.22, portraitLift: 13 };
+
 const createPoint = () => ({ s: 0, x: 0, y: 0 });
 
 /** Where the camera stands and looks in track space, lens and tilt; aside turns the view off the car, in radians. */
@@ -47,6 +50,21 @@ export function titleShot(shot, view, time, aspect) {
   shot.fov = ORBIT.fov;
   shot.roll = 0;
   shot.aside = ORBIT.aside * clamp((aspect - 1) / 0.6, 0, 1);
+  return shot;
+}
+
+/** Beside the parked car at the ferry terminal, with the ship and the low sun beyond it. On an upright screen the results stand above them. */
+export function arrivedShot(shot, view, time, aspect) {
+  const sway = ARRIVED.sway * Math.sin(time * ARRIVED.swayRate);
+  shot.eye.s = view.s - ARRIVED.behind;
+  shot.eye.x = ARRIVED.x + sway;
+  shot.eye.y = ARRIVED.height + 0.2 * sway;
+  shot.look.s = view.s + ARRIVED.ahead;
+  shot.look.x = ARRIVED.lookX;
+  shot.look.y = ARRIVED.lookHeight + ARRIVED.portraitLift * clamp(1.4 - aspect, 0, 0.8);
+  shot.fov = ARRIVED.fov;
+  shot.roll = 0;
+  shot.aside = 0;
   return shot;
 }
 

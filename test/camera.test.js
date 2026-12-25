@@ -149,6 +149,29 @@ test('being caught cuts to a shot ahead of the car', () => {
   assert.ok(state.behind() < -10);
 });
 
+test('after an escape the camera swings round smoothly to show the car on the left and the ferry beyond it', () => {
+  const state = drive({ x: 5.4 });
+  state.run.phase = 'over';
+  state.run.outcome = 'escaped';
+  const besideCar = ({ s }) => state.camera.position.clone().add(new THREE.Vector3(0, 0, s));
+  let last = besideCar(state.view);
+  let fastest = 0;
+  state.step(5, (view) => {
+    const place = besideCar(view);
+    fastest = Math.max(fastest, place.distanceTo(last) / DT);
+    last = place;
+    view.x += (-1.8 - view.x) * 2 * DT;
+    view.speed = Math.max(0, view.speed - 17 * DT);
+  });
+  assert.ok(fastest < 9, `the camera glides at ${fastest} m/s`);
+  for (const [name, mark] of Object.entries(MARKS)) {
+    const { x, y } = state.onScreen(mark);
+    assert.ok(x > -0.9 && x < 0.25 && Math.abs(y) < 0.9, `${name} at ${x} ${y}`);
+  }
+  const ferry = state.onScreen([-32, 6, -60]);
+  assert.ok(Math.abs(ferry.x) < 0.9 && Math.abs(ferry.y) < 0.9 && ferry.z < 1, `${ferry.x} ${ferry.y}`);
+});
+
 test('a landing never drops the bumper out of the frame', () => {
   const state = drive();
   let lowest = 0;

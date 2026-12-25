@@ -3,13 +3,17 @@ import { clamp, damp, lerp, smoothstep } from '../core/math.js';
 import { zoneAt } from '../world/route.js';
 import { createFollowRig } from './followRig.js';
 import { createShake } from './shake.js';
-import { blendShots, caughtShot, createShot, lookBackShot, titleShot } from './shots.js';
+import { arrivedShot, blendShots, caughtShot, createShot, lookBackShot, titleShot } from './shots.js';
 import { createSpring } from './spring.js';
 
 const PORTRAIT = { distance: 0.5, fov: 18 };
 const HARDEST_LANDING = 7;
 const DEBRIS_REACH = 90;
+/** How strongly the edge of a loose block in the road shakes the camera, compared with a crash. */
+const CRACK_SHAKE = 0.13;
 const ORBIT_FADE = 2.4;
+/** Seconds in which the camera swings round to the ferry after the escape. */
+const ARRIVAL_SWING = 3.6;
 const RADIANS = Math.PI / 180;
 
 export function createChaseCamera({ camera, track, events }) {
@@ -22,6 +26,7 @@ export function createChaseCamera({ camera, track, events }) {
   const target = { x: 0, y: 0, z: 0 };
   let time = 0;
   let orbit = 1;
+  let arrival = 0;
   let caughtTime = 0;
   let openSide = 1;
   let carX = 0;
@@ -32,6 +37,7 @@ export function createChaseCamera({ camera, track, events }) {
     if (heavy) rig.crash(strength, side);
   });
   events.on('land', ({ force }) => shake.hit(clamp(force / HARDEST_LANDING, 0, 1) * 0.8));
+  events.on('jolt', ({ strength, side }) => shake.hit(CRACK_SHAKE * strength, side));
   events.on('debrisLand', ({ size = 1, distance }) => {
     const nearness = clamp(1 - distance / DEBRIS_REACH, 0, 1);
     shake.hit(nearness ** 2 * clamp(size * 0.35, 0.1, 0.8));
@@ -40,12 +46,15 @@ export function createChaseCamera({ camera, track, events }) {
   const chooseShot = (dt, view, run, input) => {
     const title = run.phase === 'title';
     const caught = run.phase === 'over' && run.outcome === 'caught';
+    const escaped = run.phase === 'over' && run.outcome === 'escaped';
     orbit = damp(orbit, title ? 1 : 0, ORBIT_FADE, dt);
+    arrival = escaped ? Math.min(1, arrival + dt / ARRIVAL_SWING) : damp(arrival, 0, ORBIT_FADE, dt);
     caughtTime = caught ? caughtTime + dt : 0;
     if (!caught) openSide = view.x > 0 ? -1 : 1;
 
     const follow = rig.update(dt, view);
     if (caught) return caughtShot(other, view, caughtTime, openSide);
+    if (escaped || arrival > 0.001) return blendShots(blended, follow, arrivedShot(other, view, time, camera.aspect), smoothstep(0, 1, arrival));
     if (input.lookBack && !title) return lookBackShot(other, view);
     if (orbit < 0.001) return follow;
     return blendShots(blended, follow, titleShot(other, view, time, camera.aspect), orbit);
