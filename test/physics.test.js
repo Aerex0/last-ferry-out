@@ -48,7 +48,7 @@ test('rests level on its wheels', () => {
 });
 
 test('reaches 100 km/h like a supercar and has to earn its top speed', () => {
-  const dryRoad = 1800;
+  const dryRoad = 3100;
   const until = (kmh) => timeUntil(placed({ s: dryRoad }), ({ speed }) => speed > kmh / 3.6, {}, 15);
   assert.ok(until(100) > 2.5 && until(100) < 3.1, `${until(100)}`);
   assert.ok(until(200) > 5.5 && until(200) < 7, `${until(200)}`);
