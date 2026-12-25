@@ -18,6 +18,7 @@ const EVENTS = [
   ['land', { force: 7 }],
   ['splash', { depth: 0.1, speed: 50 }],
   ['checkpoint', { name: 'Pier', bonus: 20 }],
+  ['arrive', undefined],
 ];
 
 /** Stands in for an AudioContext: refuses what a real one would refuse and counts what is started. */

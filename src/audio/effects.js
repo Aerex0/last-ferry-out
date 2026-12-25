@@ -2,11 +2,11 @@ import { CAR } from '../config.js';
 import { clamp, lerp } from '../core/math.js';
 import { createShuffle, createVoices } from './voices.js';
 
-const LEVEL = { heavy: 1.15, light: 0.95, debris: 1.1, landing: 0.8, splash: 0.75, nearMiss: 0.6 };
+const LEVEL = { heavy: 1.15, light: 0.95, debris: 1.1, landing: 0.8, splash: 0.75, nearMiss: 0.6, horn: 0.5 };
 const VOICES = 14;
 const HARDEST_LANDING = 5.5;
 const DEEP_WATER = 0.1;
-const LIMITS = { debrisLand: 0.07, impact: 0.05, land: 0.15, splash: 0.25, nearMiss: 0.1 };
+const LIMITS = { debrisLand: 0.07, impact: 0.05, land: 0.15, splash: 0.25, nearMiss: 0.1, arrive: 1 };
 
 const CAMERA_DISTANCE = 7;
 const REFERENCE_DISTANCE = 26;
@@ -62,6 +62,10 @@ export function createEffects(audio, mixer, sounds) {
       const pace = clamp(speed / CAR.boostSpeed, 0.15, 1);
       const level = LEVEL.splash * pace * lerp(0.35, 1, clamp(depth / DEEP_WATER, 0, 1));
       voices.play(now, pick(sounds.splash), { level, rate: vary(1.2 - 0.25 * pace) });
+    },
+    /** The ferry lies ahead on the left. */
+    arrive(now) {
+      voices.play(now, sounds.ferryHorn[0], { level: LEVEL.horn, pan: -0.4, priority: 3 });
     },
   };
 

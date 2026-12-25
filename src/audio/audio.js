@@ -2,7 +2,7 @@ import { createSoundBank } from './soundBank.js';
 import { createSoundscape } from './soundscape.js';
 
 const SAMPLE_RATE = 48000;
-const EVENTS = ['gear', 'boost', 'checkpoint', 'impact', 'debrisLand', 'nearMiss', 'land', 'splash'];
+const EVENTS = ['gear', 'boost', 'checkpoint', 'impact', 'debrisLand', 'nearMiss', 'land', 'splash', 'arrive'];
 const GESTURES = ['pointerup', 'keydown'];
 const FADE_MILLISECONDS = 500;
 

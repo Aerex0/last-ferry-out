@@ -6,6 +6,7 @@ import * as car from './carNoises.js';
 import * as collapse from './collapse.js';
 import * as drums from './drums.js';
 import { renderEngineLoop } from './engineLoops.js';
+import { renderFerryHorn } from './horn.js';
 import * as impacts from './impacts.js';
 import { renderBass, renderBell, renderPluck, renderSection } from './instruments.js';
 import { addReverb } from './reverb.js';
@@ -47,6 +48,7 @@ export const SOUNDS = {
     nearMiss: takes(4, impacts.renderNearMiss),
     landing: takes(3, impacts.renderLanding),
     splash: takes(3, impacts.renderSplash),
+    ferryHorn: [renderFerryHorn],
     crack: takes(5, collapse.renderCrack),
     groan: takes(4, collapse.renderGroan),
     rubble: [collapse.renderRubble],
