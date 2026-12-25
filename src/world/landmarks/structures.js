@@ -3,6 +3,7 @@ import { createRandom } from '../../core/math.js';
 import { createBuilding } from '../buildings/buildingMesh.js';
 import { merge, paint } from '../geometry.js';
 import { dent, fracturedStone, loft, pipe, roundedRing } from '../organic.js';
+import { printed } from '../posters.js';
 
 const CROWN_TOWER = {
   style: 'glass', seed: 211,
@@ -163,30 +164,106 @@ export function siteCraneJib() {
   ]);
 }
 
-/** Hoarding on lattice legs, standing at the origin and facing +z. */
+/** Quay crane with a turning lattice jib that reaches 40 m out over the water at -x. */
+export function quayCrane() {
+  const paintwork = '#7d4a2c';
+  const dark = '#2b3136';
+  const parts = [];
+  const beam = (from, to, half, hex = paintwork) => parts.push(loft([[from, half], [to, half * 0.8]].map(([[x, y, z], r]) => [[x - r, y, z - r], [x + r, y, z - r], [x + r, y, z + r], [x - r, y, z + r]]), () => hex));
+  const tie = (from, to, radius = 0.05, hex = '#1a1a1a') => parts.push(pipe([from, to], radius, hex, { sides: 4, steps: 1 }));
+  for (const z of [-5, 5]) {
+    for (const x of [-4.4, 4.4]) {
+      beam([x, 1.1, z], [x * 0.5, 13, z * 0.5], 0.52);
+      parts.push(paint(new THREE.BoxGeometry(0.9, 0.7, 3.2).translate(x, 0.95, z), dark));
+      for (const along of [-1.1, -0.35, 0.35, 1.1]) parts.push(paint(new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12).rotateZ(Math.PI / 2).translate(x, 0.34, z + along), '#3a3f42'));
+    }
+    parts.push(bar([-3.4, 6.6, z * 0.77], [3.4, 6.6, z * 0.77], 0.3, paintwork), bar([-4.1, 2.4, z * 0.95], [2.9, 11, z * 0.6], 0.16, paintwork), bar([4.1, 2.4, z * 0.95], [-2.9, 11, z * 0.6], 0.16, paintwork));
+  }
+  for (const x of [-1, 1]) parts.push(bar([x * 4.35, 1.5, -5], [x * 4.35, 1.5, 5], 0.32, paintwork), bar([x * 3.4, 6.6, -3.9], [x * 3.4, 6.6, 3.9], 0.28, paintwork));
+  parts.push(paint(new THREE.CylinderGeometry(3, 3.3, 0.7, 20).translate(0, 13.3, 0), dark), paint(new THREE.CylinderGeometry(1.9, 1.9, 1.1, 18).translate(0, 14.2, 0), '#4a4d50'));
+
+  const house = [[-1.6, 1.9, 14.8, 18], [-1.5, 2.05, 14.7, 18.3], [5.8, 2.05, 14.7, 18.3], [6, 1.9, 14.9, 18]].map(([x, half, low, high]) => roundedRing(0, half, low, high, 7, 14).map(([z, y]) => [x, y, z]));
+  parts.push(loft(house, ([x, y, z]) => (y > 16.4 && y < 17.6 && Math.abs(z) > 1.6 && Math.abs(x - 3) < 3 ? '#161c20' : '#9a8f7a')));
+  parts.push(paint(new THREE.BoxGeometry(2.2, 2.6, 4.4).translate(7, 16, 0), '#5d5a54'));
+  parts.push(cab(-3.2, 16.6, 1.5));
+  parts.push(...lattice(line([-0.6, 18, 0], [0.4, 31, 0], 7), 0.85, paintwork), ...lattice(line([-2.4, 17, 0], [-27, 42, 0], 16), 0.7, paintwork, [[0.71, 0.71, 0], [0, 0, 1]]));
+  parts.push(...lattice(line([-23, 44.5, 0], [-39, 40.5, 0], 9), 0.55, paintwork, [[0.24, 0.97, 0], [0, 0, 1]]));
+  for (const z of [-0.6, 0.6]) {
+    tie([0.4, 31, z], [-23, 45, z], 0.09, paintwork);
+    tie([0.4, 31, z], [6.6, 18, z * 2], 0.09, paintwork);
+    tie([-38.6, 40.6, z * 0.4], [-38.4, 17, z * 0.2]);
+  }
+  parts.push(paint(new THREE.SphereGeometry(0.55, 10, 8).scale(1, 1.3, 0.7).translate(-38.4, 16.4, 0), '#c0541c'), pipe([[-38.4, 15.8, 0], [-38.4, 15, 0], [-38, 14.6, 0], [-37.9, 15.1, 0]], 0.13, dark, { sides: 5, steps: 8 }));
+
+  const landings = [[4.7, 1.2, -5.6], [4.4, 4.6, -1.6], [4.2, 7.6, -4.6], [3.6, 10.6, -1.4], [3.1, 13.4, -3.4]];
+  landings.slice(1).forEach((landing, i) => {
+    beam([landings[i][0] + 0.5, landings[i][1], landings[i][2]], [landing[0] + 0.5, landing[1], landing[2]], 0.22, dark);
+    tie([landings[i][0] + 0.8, landings[i][1] + 1, landings[i][2]], [landing[0] + 0.8, landing[1] + 1, landing[2]], 0.035, '#c9962a');
+  });
+  return merge(parts);
+}
+
+const BOARDS = { half: 7.5, low: 8.6, high: 16.4 };
+const boardWarp = (x) => 0.75 + Math.sin((x + BOARDS.half) * 0.84) * 0.14;
+
+/** Hoarding on lattice legs, standing at the origin and facing +z. Its upper right corner has broken off. */
 export function hoarding() {
   const random = createRandom(15);
-  const parts = [];
-  for (const x of [-4.6, 0, 4.6]) parts.push(...lattice(line([x, 0, 0], [x, 9, 0], 6), 0.4, '#5a4a40'));
+  const steel = '#5a4a40';
+  const wood = { hex: '#6f6350', photo: 'planks' };
+  const { half, low, high } = BOARDS;
   const columns = 14;
-  const panel = Array.from({ length: columns + 1 }, (_, i) => {
-    const x = -7.5 + (i / columns) * 15;
-    const warp = Math.sin(i * 0.9) * 0.14;
-    const top = 16.4 - (i > 10 ? (i - 10) * 0.8 + random() * 0.6 : random() * 0.2);
-    return [[x, 8.6, 0.4 + warp], [x, top, 0.55 + warp], [x, top, 0.75 + warp], [x, 8.6, 0.6 + warp]];
+  const boards = Array.from({ length: columns + 1 }, (_, i) => {
+    const x = -half + (i / columns) * 2 * half;
+    const top = high - (i > 10 ? (i - 10) * 0.8 + random() * 0.6 : random() * 0.2);
+    const front = boardWarp(x) - 0.03;
+    return [[x, low, front - 0.12], [x, top, front - 0.12], [x, top, front], [x, low, front]];
   });
-  const poster = ([x, y, z]) => {
-    if (z < 0.58) return '#4c4a46';
-    const wave = 11.6 + Math.sin(x * 0.7) * 1.3;
-    if (y > wave + 1.6) return '#e8a13a';
-    return y > wave ? '#c8502c' : '#1f4f66';
+  const walkway = [-half, 0, half].map((x) => [x, low - 0.25, 1.3]);
+  return merge([
+    ...[-4.6, 0, 4.6].flatMap((x) => lattice(line([x, 0, 0], [x, 9, 0], 6), 0.4, steel)),
+    ...[-6.4, -2.2, 2.2, 6.4].map((x) => bar([x, low, 0.4], [x, high - (x > 5 ? 2.6 : 0.6), 0.4], 0.07, steel)),
+    ...[10, 13].map((y) => bar([-half, y, 0.42], [half - 0.6, y, 0.42], 0.07, steel)),
+    loft(boards, () => wood),
+    paint(new THREE.BoxGeometry(2 * half, 0.05, 0.75).translate(0, low - 0.3, 1.15), wood),
+    pipe(walkway.map(([x, y, z]) => [x, y + 1, z + 0.2]), 0.03, steel, { sides: 5 }),
+    ...[-6.6, -3.3, 0, 3.3, 6.6].flatMap((x) => [bar([x, low - 0.3, 1.5], [x, low + 0.75, 1.5], 0.03, steel), bar([x, low - 0.35, 0.3], [x, low - 0.35, 1.5], 0.05, steel)]),
+    ...[-5, -1.7, 1.7, 5].flatMap((x) => [bar([x, low - 0.2, 1.4], [x, low - 0.05, 2.5], 0.025, steel), paint(new THREE.BoxGeometry(0.7, 0.14, 0.24).rotateX(0.7).translate(x, low, 2.55), '#2b2f31')]),
+  ]);
+}
+
+/** The advertisement on the hoarding's boards. */
+export function hoardingPoster() {
+  const { half, low, high } = BOARDS;
+  const sheet = new THREE.PlaneGeometry(2 * half, high - low, 14, 1).translate(0, (low + high) / 2, 0);
+  const { position } = sheet.attributes;
+  for (let i = 0; i < position.count; i++) position.setZ(i, boardWarp(position.getX(i)));
+  sheet.computeVertexNormals();
+  return printed(sheet, 'hoarding');
+}
+
+/** Stations of the cargo ship's hull from the stem back: [along, half width, underside, deck, squareness]. */
+const SHIP_HULL = [
+  [0, 0.5, 17.5, 25, 2], [3, 2.4, 15.6, 24.6, 2.2], [7, 5, 13.4, 24, 2.4], [12, 7.8, 11.6, 23.2, 2.7], [17, 9.8, 10.2, 22.6, 3], [22.5, 11, 8.9, 22.2, 3.4], [23.3, 11.1, 7.6, 22.1, 3.5],
+  [26, 11.6, 3.4, 22, 4], [30, 12, -3, 21.8, 5], [60, 12.2, -4, 21.4, 6], [100, 12.2, -5, 21, 6], [128, 11.6, -4.5, 21.4, 5], [138, 9.4, 1.5, 22, 4], [142, 7, 6, 22, 3],
+];
+/** Colours of the hull and the height up to which each one goes. */
+const SHIP_PAINT = [['#7c2b20', 7.6], ['#8f8a7e', 8.1], ['#23394a', 19.4], ['#c9c2b2', 40]];
+
+/** Ring of a hull section between two heights, so that a coat of paint ends in a level line. */
+function hullRing([along, half, low, high, square], from, to) {
+  const middle = (low + high) / 2;
+  const reach = (high - low) / 2;
+  const angleOf = (y) => {
+    const t = Math.min(1, Math.max(-1, (y - middle) / reach));
+    return Math.asin(Math.sign(t) * Math.abs(t) ** (square / 2));
   };
-  for (let band = 0; band < 4; band++) {
-    const slice = panel.map((ring) => ring.map(([x, y, z]) => [x, 8.6 + (band + (y > 8.7 ? 1 : 0)) * ((ring[1][1] - 8.6) / 4), z]));
-    parts.push(loft(slice, poster));
-  }
-  parts.push(pipe([[-7.5, 8.4, 1.3], [0, 8.3, 1.3], [7.5, 8.4, 1.3]], 0.08, '#5a4a40', { sides: 4 }));
-  return merge(parts);
+  const [start, end] = [angleOf(from), angleOf(to)];
+  const side = Array.from({ length: 6 }, (_, i) => {
+    const angle = start + ((end - start) * i) / 5;
+    return [half * Math.max(0, Math.cos(angle)) ** (2 / square), middle + Math.sign(angle) * Math.abs(Math.sin(angle)) ** (2 / square) * reach];
+  });
+  return [...side, ...side.map(([x, y]) => [-x, y]).reverse()].map(([x, y]) => [x, y, along]);
 }
 
 /**
@@ -194,32 +271,33 @@ export function hoarding() {
  * the hull underside stays above 8.5 m for x > -23.
  */
 export function cargoShip() {
-  const random = createRandom(27);
-  const stations = [
-    [0, 0.5, 17.5, 25, 2], [3, 2.4, 15.6, 24.6, 2.2], [7, 5, 13.4, 24, 2.4], [12, 7.8, 11.6, 23.2, 2.7], [17, 9.8, 10.2, 22.6, 3], [22.5, 11, 8.9, 22.2, 3.4],
-    [26, 11.6, 3.4, 22, 4], [30, 12, -3, 21.8, 5], [60, 12.2, -4, 21.4, 6], [100, 12.2, -5, 21, 6], [128, 11.6, -4.5, 21.4, 5], [138, 9.4, 1.5, 22, 4], [142, 7, 6, 22, 3],
-  ];
-  const hull = loft(stations.map(([along, half, low, high, square]) => roundedRing(along, half, low, high, square, 26)), ([, y, z]) => {
-    if (y > 19.4) return '#c9c2b2';
-    if (y > 7.6 + Math.sin(z * 0.35) * 0.3) return '#23394a';
-    return '#7c2b20';
+  const parts = SHIP_PAINT.map(([hex, to], i) => {
+    const from = i ? SHIP_PAINT[i - 1][1] : -40;
+    return dent(loft(SHIP_HULL.map((station) => hullRing(station, from, to)), () => hex), 0.16, 4);
   });
-  const parts = [dent(hull, 0.16, 4)];
-  const paints = ['#8f3d24', '#2f5c74', '#9c7a24', '#5c6c3c', '#a09c92', '#6c2f3c'];
-  for (let bay = 0; bay < 9; bay++) {
-    for (let row = -3; row <= 3; row++) {
-      const height = Math.max(0, Math.round(2.6 + Math.sin(bay * 1.7 + row) * 1.6 - (bay === 4 ? 2 : 0)));
-      for (let level = 0; level < height; level++) {
-        const slide = level === height - 1 ? (random() - 0.5) * 0.5 : 0;
-        const container = new THREE.BoxGeometry(2.4, 2.5, 6).rotateY(slide).rotateZ(slide * 0.4).translate(row * 2.6 + slide * 2, 23 + level * 2.6, 34 + bay * 8.4);
-        parts.push(paint(container, paints[Math.floor(random() * paints.length)]));
-      }
-    }
-  }
   const house = [[0, 9, 21, 30, 5], [1, 9.4, 21, 33, 6], [9, 9.4, 21, 36, 6], [10, 8, 21, 35, 5]].map(([along, ...row]) => roundedRing(118 + along, ...row, 16));
   parts.push(loft(house, ([, y]) => (y > 32 && y < 34.6 ? '#141d24' : '#d2ccbd')));
   parts.push(paint(new THREE.CylinderGeometry(1.8, 2.3, 9, 14).scale(1, 1, 1.4).translate(0, 38, 131), '#a83c28'));
   parts.push(pipe([[0, 24, 5], [0, 33, 5.6], [0.4, 40, 6]], 0.28, '#c9c2b2'), pipe([[6, 20, 13], [7.2, 15, 12.6], [7, 10.6, 12.4]], 0.16, '#2a2622', { sides: 5 }));
   parts.push(paint(new THREE.TorusGeometry(1, 0.26, 6, 12, Math.PI).rotateZ(Math.PI).translate(7, 10.6, 12.4), '#2a2622'));
+  for (const side of [-1, 1]) {
+    for (const height of [0.6, 1.2]) parts.push(pipe(SHIP_HULL.slice(1, -1).map(([along, half, , high]) => [side * half * 0.8, high + height - 0.4, along]), 0.05, '#c9c2b2', { sides: 4, steps: 40 }));
+  }
   return merge(parts).rotateY(-Math.PI / 2);
+}
+
+/** Where the cargo ship carries its containers, in the ship's own space: { x, y, z, yaw, roll }. */
+export function shipCargo() {
+  const random = createRandom(27);
+  const places = [];
+  for (let bay = 0; bay < 12; bay++) {
+    for (let row = -4; row <= 4; row++) {
+      const height = Math.max(0, Math.round(2.6 + Math.sin(bay * 1.7 + row) * 1.6 - (bay === 4 ? 2 : 0)));
+      for (let level = 0; level < height; level++) {
+        const slide = level === height - 1 ? (random() - 0.5) * 0.5 : 0;
+        places.push({ x: -(33 + bay * 6.9), y: 21.6 + level * 2.6, z: row * 2.55 + slide * 2, yaw: Math.PI / 2 + slide, roll: slide * 0.4 });
+      }
+    }
+  }
+  return places;
 }
