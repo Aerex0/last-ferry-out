@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createRandom } from '../core/math.js';
 
-const RAIN_COUNT = 2200;
+const RAIN_COUNT = 3000;
 const ASH_COUNT = 500;
 const SHEET_COUNT = 12;
 
@@ -47,8 +47,8 @@ void main() {
   vec3 head = wrapped(fall * uTime, 4.0);
   vec3 streak = (fall - uCameraVelocity) * 0.022;
   vec3 side = normalize(cross(streak, head - cameraPosition));
-  vec3 world = head + streak * (corner.y * 0.5) + side * corner.x * 0.011;
-  vClear = smoothstep(1.5, 6.0, distance(world, cameraPosition));
+  vec3 world = head + streak * (corner.y * 0.5) + side * corner.x * 0.006;
+  vClear = smoothstep(3.0, 11.0, distance(world, cameraPosition));
   gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
 }`;
 
@@ -57,8 +57,8 @@ uniform float uAmount;
 varying vec2 vCorner;
 varying float vClear;
 void main() {
-  float alpha = (1.0 - abs(vCorner.x)) * (1.0 - vCorner.y * vCorner.y) * 0.32 * uAmount * vClear;
-  gl_FragColor = vec4(vec3(0.55, 0.66, 0.8), alpha);
+  float alpha = (1.0 - abs(vCorner.x)) * (1.0 - vCorner.y * vCorner.y) * 0.3 * uAmount * vClear;
+  gl_FragColor = vec4(vec3(0.62, 0.65, 0.68), alpha);
 }`;
 
 const ASH_VERTEX = `
@@ -107,9 +107,10 @@ varying vec2 vCorner;
 varying float vSeed;
 varying float vHeight;
 void main() {
-  float wisps = texture2D(uNoise, vCorner * vec2(0.35, 0.8) + vec2(vSeed * 7.0 - uTime * 0.12, vSeed)).r;
+  vec2 at = vCorner * vec2(0.55, 0.22) + vec2(vSeed * 7.0 - uTime * 0.05, vSeed);
+  float wisps = texture2D(uNoise, at).r * 0.65 + texture2D(uNoise, at * 2.7 - uTime * 0.04).g * 0.35;
   float shape = max(0.0, 1.0 - dot(vCorner, vCorner));
-  gl_FragColor = vec4(uTint, shape * smoothstep(0.0, 2.0, vHeight) * smoothstep(0.35, 0.8, wisps) * uAmount * 0.4);
+  gl_FragColor = vec4(uTint, shape * smoothstep(0.0, 2.0, vHeight) * smoothstep(0.3, 0.75, wisps) * uAmount * 0.34);
 }`;
 
 export function createWeather({ scene, camera, track, quality }, shared) {

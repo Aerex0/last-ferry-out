@@ -1,62 +1,118 @@
 import * as THREE from 'three';
+import { SKY_PHOTO_PARS } from './photos/skyPhotos.js';
 import { LEGS, legAt, sampleAtmosphere } from './route.js';
 
 const FADE_DISTANCE = 70;
 
-const ACCENTS = {
-  downtown: ['#c8d8e4', '#8fa4b4', '#dfe8ee', '#ffd9a0'],
-  harbor: ['#ff7030', '#ff9a50', '#ffb428', '#5a6a80'],
-  tunnel: ['#bfffee', '#bfffee', '#bfffee', '#bfffee'],
-  boulevard: ['#ffc070', '#ffb060', '#c08050', '#ffe0b0'],
+/** The street that hides part of the sky: metres to the fronts on either side and how high they are, in linear colour. */
+const STREETS = {
+  downtown: { half: 15, low: 9, high: 46, wall: [0.13, 0.125, 0.12] },
+  tunnel: { half: 9.2, low: 90, high: 90, wall: [0.1, 0.1, 0.09] },
+  boulevard: { half: 18, low: 4, high: 20, wall: [0.2, 0.145, 0.095] },
+  harbor: { half: 26, low: 0, high: 11, wall: [0.075, 0.055, 0.05] },
 };
+const TUNNEL_EXPOSURE = 0.07;
 
-function createProbeScene(zone, look) {
-  const scene = new THREE.Scene();
-  const sky = new THREE.ShaderMaterial({
+const FRAGMENT = `
+uniform sampler2D uPhoto;
+uniform vec2 uPhotoSun;
+uniform float uExposure;
+uniform vec3 uTint;
+uniform vec3 uTop;
+uniform vec3 uHorizon;
+uniform vec3 uFog;
+uniform float uFogDensity;
+uniform vec4 uStreet;
+uniform vec3 uWall;
+uniform float uLamps;
+varying vec3 vRay;
+${SKY_PHOTO_PARS}
+
+void main() {
+  vec3 ray = normalize(vRay);
+  vec3 colour = mix(uHorizon, uTop, smoothstep(0.0, 0.6, ray.y));
+  if (uExposure > 0.0) colour = min(skyPhoto(uPhoto, ray, uPhotoSun) * uTint * uExposure, vec3(9.0));
+
+  float toWall = uStreet.x / max(abs(ray.x), 0.001);
+  float along = ray.z * toWall;
+  float block = floor(along / 19.0) + (ray.x > 0.0 ? 57.0 : 0.0);
+  float front = mix(uStreet.y, uStreet.z, fract(sin(block * 12.99) * 43758.5));
+  float wall = (1.0 - uLamps) * smoothstep(0.6, -0.6, ray.y * toWall - front);
+  float clear = exp(-pow(toWall * uFogDensity, 2.0));
+  colour = mix(colour, mix(uFog, uWall * (0.8 + 0.4 * fract(block * 0.37)), clear), wall);
+
+  vec2 roof = ray.xz * 5.8 / max(ray.y, 0.001);
+  float lamp = smoothstep(0.35, 0.15, abs(abs(roof.x) - 5.4)) * step(0.45, fract(roof.y / 8.0)) * smoothstep(60.0, 20.0, abs(roof.y));
+  colour += uLamps * lamp * step(0.0, ray.y) * vec3(9.0, 13.0, 12.0);
+
+  vec3 ground = uFog * mix(0.22, 1.0, exp(-20.0 * max(-ray.y, 0.0)));
+  gl_FragColor = vec4(mix(ground, colour, smoothstep(-0.02, 0.02, ray.y)), 1.0);
+}`;
+
+function createProbe() {
+  const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     uniforms: {
-      uTop: { value: new THREE.Color().fromArray(look.skyTop) },
-      uHorizon: { value: new THREE.Color().fromArray(look.skyHorizon) },
-      uGround: { value: new THREE.Color().fromArray(look.fogColor).multiplyScalar(0.25) },
+      uPhoto: { value: null }, uPhotoSun: { value: new THREE.Vector2() }, uExposure: { value: 0 }, uTint: { value: new THREE.Color() },
+      uTop: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() },
+      uFog: { value: new THREE.Color() }, uFogDensity: { value: 0 },
+      uStreet: { value: new THREE.Vector4() }, uWall: { value: new THREE.Color() }, uLamps: { value: 0 },
     },
     vertexShader: 'varying vec3 vRay; void main() { vRay = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `
-      uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uGround; varying vec3 vRay;
-      void main() {
-        float y = normalize(vRay).y;
-        vec3 colour = mix(uHorizon, uTop, smoothstep(0.0, 0.6, y));
-        gl_FragColor = vec4(mix(uGround, colour, smoothstep(-0.15, 0.05, y)), 1.0);
-      }`,
+    fragmentShader: FRAGMENT,
   });
-  scene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 24, 12), sky));
-  const panel = new THREE.PlaneGeometry(1, 1);
-  for (let i = 0; i < 14; i++) {
-    const colour = new THREE.Color(ACCENTS[zone][i % 4]).multiplyScalar(2.5);
-    const mesh = new THREE.Mesh(panel, new THREE.MeshBasicMaterial({ color: colour, side: THREE.DoubleSide }));
-    const angle = (i / 14) * Math.PI * 2;
-    mesh.position.set(Math.cos(angle) * 30, 2 + ((i * 7) % 5) * 3, Math.sin(angle) * 30);
-    mesh.scale.set(2 + (i % 3), 1 + (i % 2) * 3, 1);
-    mesh.lookAt(0, mesh.position.y, 0);
-    scene.add(mesh);
-  }
-  return scene;
+  const scene = new THREE.Scene();
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), material));
+
+  /** Puts the probe in the middle of a zone's street, under its photo or, before that has arrived, under a plain sky. */
+  const stage = (zone, look, photo) => {
+    const { half, low, high, wall } = STREETS[zone];
+    const isTunnel = zone === 'tunnel';
+    const { uniforms } = material;
+    uniforms.uPhoto.value = photo.lighting;
+    uniforms.uPhotoSun.value.set(isTunnel ? 0 : look.sunAzimuth, isTunnel ? 0 : photo.liftTo(look.sunElevation));
+    uniforms.uExposure.value = photo.hasArrived ? (isTunnel ? TUNNEL_EXPOSURE : look.skyExposure) : 0;
+    uniforms.uTint.value.fromArray(look.skyTint);
+    uniforms.uTop.value.fromArray(look.skyTop);
+    uniforms.uHorizon.value.fromArray(look.skyHorizon);
+    uniforms.uFog.value.fromArray(look.fogColor);
+    uniforms.uFogDensity.value = look.fogDensity;
+    uniforms.uStreet.value.set(half, low, high, 0);
+    uniforms.uWall.value.fromArray(wall);
+    uniforms.uLamps.value = isTunnel ? 1 : 0;
+    return scene;
+  };
+  return { stage };
 }
 
-/** One prefiltered sky per zone, built at load and swapped under a brief intensity dip. */
-export function createEnvironment({ renderer, scene }) {
+/** One prefiltered street under the sky per zone, swapped under a brief dip in strength and made again when its photo arrives. */
+export function createEnvironment({ renderer, scene }, photos) {
   const pmrem = new THREE.PMREMGenerator(renderer);
+  const probe = createProbe();
   const maps = {};
+  const light = (zone, look) => {
+    maps[zone]?.dispose();
+    maps[zone] = pmrem.fromScene(probe.stage(zone, look, photos[zone]), 0.02);
+    maps[zone].isFinal = photos[zone].hasArrived;
+  };
+  const looks = {};
   let start = 0;
   for (const { zone, length } of LEGS) {
-    maps[zone] = pmrem.fromScene(createProbeScene(zone, sampleAtmosphere(start + length / 2)), 0.04).texture;
+    looks[zone] = sampleAtmosphere(start + length / 2);
+    light(zone, looks[zone]);
     start += length;
   }
-  pmrem.dispose();
+
+  const relight = () => {
+    const zone = Object.keys(maps).find((name) => photos[name].hasArrived && !maps[name].isFinal);
+    if (zone) light(zone, looks[zone]);
+  };
 
   const update = (s, atmosphere) => {
-    const { start, end } = legAt(s);
-    const edge = Math.min(end - s, start ? s - start : FADE_DISTANCE);
-    scene.environment = maps[atmosphere.zone];
+    relight();
+    const leg = legAt(s);
+    const edge = Math.min(leg.end - s, leg.start ? s - leg.start : FADE_DISTANCE);
+    scene.environment = maps[atmosphere.zone].texture;
     scene.environmentIntensity = (0.35 + 0.65 * Math.min(1, edge / FADE_DISTANCE)) * (0.35 + atmosphere.ambient * 0.8);
   };
 

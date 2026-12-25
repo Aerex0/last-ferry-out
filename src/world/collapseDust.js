@@ -24,12 +24,11 @@ export function createCollapseDust({ track, particles }, buildings) {
 
   const burstNext = (waveS, playerS) => {
     let seen = 0;
-    for (const { count, data } of buildings) {
-      for (let i = 0; i < count; i++) {
-        const s = data[i * 4];
-        const early = data[i * 4 + 3] && s > playerS + 70 && s < playerS + 250;
-        if (!(early || isBreaking(s, waveS)) || seen++ !== turn) continue;
-        burst(s, data[i * 4 + 1], data[i * 4 + 2]);
+    for (const list of buildings) {
+      for (const { s, x, height, early } of list) {
+        const isFalling = early && s > playerS + 70 && s < playerS + 250;
+        if (!(isFalling || isBreaking(s, waveS)) || seen++ !== turn) continue;
+        burst(s, x, height);
         turn++;
         return;
       }

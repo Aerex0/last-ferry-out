@@ -4,9 +4,12 @@ import { createBuilding } from '../buildings/buildingMesh.js';
 import { TOWERS } from '../buildings/buildingPlans.js';
 import { paint } from '../geometry.js';
 import { createGiant, poseGiant } from '../landmarks/giant.js';
-import { cargoShip, hoarding, siteCraneJib, siteCraneMast } from '../landmarks/structures.js';
+import { cargoShip, hoarding, hoardingPoster, shipCargo, siteCraneJib, siteCraneMast } from '../landmarks/structures.js';
 import { fracturedStone } from '../organic.js';
-import { container } from '../scenery/propGeometry.js';
+import { matrixOf } from '../photos/scannedModels.js';
+import { HARBOR_SHAPES } from '../scenery/scannedShapes.js';
+
+const CARGO_PAINTS = ['#a8482c', '#3a7090', '#b98f2c', '#6c7e48', '#b5b1a6', '#7e3846', '#4a5a66'];
 
 /** Accelerating fall from 0 to 1 over `duration`, then a small rebound. */
 const topple = (time, duration) => {
@@ -20,8 +23,21 @@ const topple = (time, duration) => {
  * One actor per entry of momentPlan.js: { meshes, pose(base, time, playerS) }.
  * Poses depend only on their arguments, so replays and resets need no extra state.
  */
-export function createActors(track, materials) {
+export function createActors(track, materials, models) {
   const giant = (geometry, options) => createGiant(geometry, materials.prop, { castShadow: true, ...options });
+
+  /** Shipping containers, which show once their model has arrived. `level` is their detail, from 0 for fine to 2. */
+  const containers = (paints, level) => {
+    const mesh = new THREE.InstancedMesh(new THREE.BufferGeometry(), models.materialFor('container'), paints.length);
+    paints.forEach((hex, i) => mesh.setColorAt(i, new THREE.Color(hex)));
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    mesh.castShadow = true;
+    models.whenReady(HARBOR_SHAPES.container, (levels) => {
+      mesh.geometry = levels[level];
+    });
+    return mesh;
+  };
 
   const craneCollapse = () => {
     const mast = giant(siteCraneMast());
@@ -50,28 +66,30 @@ export function createActors(track, materials) {
   };
 
   const billboardTopple = () => {
-    const board = giant(hoarding());
+    const meshes = [giant(hoarding()), createGiant(hoardingPoster(), materials.poster)];
     return {
-      meshes: [board],
+      meshes,
       pose(base, time) {
-        poseGiant(board, track, { s: base + 224, x: 18.4, yaw: -0.12, pitch: 0.05 + 1.46 * topple(time - 0.35, 2), roll: 0.03 * Math.sin(time * 7) * smoothstep(0, 0.4, time) * smoothstep(3, 2, time) });
+        const pose = { s: base + 224, x: 18.4, yaw: -0.12, pitch: 0.05 + 1.46 * topple(time - 0.35, 2), roll: 0.03 * Math.sin(time * 7) * smoothstep(0, 0.4, time) * smoothstep(3, 2, time) };
+        for (const mesh of meshes) poseGiant(mesh, track, pose);
       },
     };
   };
 
   const shipBow = () => {
     const ship = giant(cargoShip());
-    const loose = ['#8f3d24', '#2f5c74', '#9c7a24'].map((hex) => {
-      const box = giant(container());
-      box.setColorAt(0, new THREE.Color(hex));
-      return box;
-    });
+    const places = shipCargo();
+    const cargo = containers(places.map((_, i) => CARGO_PAINTS[(i * 5) % CARGO_PAINTS.length]), 2);
+    places.forEach((place, i) => cargo.setMatrixAt(i, matrixOf(place)));
+    cargo.matrixAutoUpdate = false;
+    const loose = CARGO_PAINTS.slice(0, 3).map((hex) => containers([hex], 0));
     const drops = [{ start: 1.1, from: 217, ahead: 206, x: 13.6, spin: 1.3 }, { start: 1.7, from: 223, ahead: 232, x: 14.8, spin: -0.9 }, { start: 2.4, from: 221, ahead: 239, x: 13.8, spin: 0.7 }];
     return {
-      meshes: [ship, ...loose],
+      meshes: [ship, cargo, ...loose],
       pose(base, time) {
         const heave = Math.sin(time * 1.7) * Math.exp(-time * 0.35) * smoothstep(0, 0.6, time);
         poseGiant(ship, track, { s: base + 220, x: 12.5, y: heave * 0.25, yaw: 0.06, roll: 0.012 * heave, pitch: 0.02 * heave });
+        ship.getMatrixAt(0, cargo.matrix);
         drops.forEach(({ start, from, ahead, x, spin }, i) => {
           const t = Math.max(0, time - start);
           const y = Math.max(0.1, 25 - 12 * t * t);

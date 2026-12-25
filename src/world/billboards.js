@@ -8,6 +8,7 @@ varying vec2 vUv;
 varying vec3 vTint;
 varying vec4 vInfo;
 varying float vAge;
+varying float vAway;
 #include <fog_pars_vertex>
 void main() {
   vUv = uv;
@@ -18,6 +19,7 @@ void main() {
   vAge = 0.0;
   ${motion}
   vec4 mvPosition = viewMatrix * vec4(centre, 1.0);
+  vAway = length(mvPosition.xyz);
   mvPosition.xy += position.xy * size;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -30,6 +32,7 @@ varying vec2 vUv;
 varying vec3 vTint;
 varying vec4 vInfo;
 varying float vAge;
+varying float vAway;
 #include <fog_pars_fragment>
 void main() {
   vec2 centred = vUv * 2.0 - 1.0;
@@ -60,12 +63,16 @@ const SINK_MOTION = `
 const FLAME_BODY = `
   float lick = texture2D(uNoise, vec2(vUv.x * 0.8 + vInfo.x, vUv.y * 0.6 - uTime * 0.9)).g;
   float curl = texture2D(uNoise, vec2(vUv.x * 2.1 - vInfo.x, vUv.y * 1.3 - uTime * 1.7)).r;
+  float strands = texture2D(uNoise, vec2(vUv.x * 3.1 + curl * 0.35 + vInfo.x, vUv.y * 1.7 - uTime * 2.1)).g;
   float flicker = lick * 0.65 + curl * 0.35;
   float shape = 1.0 - length(vec2(centred.x * (0.9 + vUv.y * 1.3), centred.y * 0.8 + 0.2));
   float rooted = smoothstep(0.02, 0.3, vUv.y + (flicker - 0.5) * 0.3 - centred.x * centred.x * 0.15);
   float heat = clamp(shape * 1.8 + (flicker - 0.55) * 2.6, 0.0, 1.0) * rooted;
-  vec3 colour = mix(vec3(1.0, 0.13, 0.01), vec3(1.0, 0.6, 0.18), heat * heat) * heat * 4.2;
-  gl_FragColor = vec4(colour, smoothstep(0.02, 0.25, heat));
+  // Close to the eye a fire is a thin veil of strands instead of one white blaze.
+  float close = smoothstep(20.0, 7.0, vAway);
+  float core = heat * mix(1.0, smoothstep(0.3, 0.75, strands), 0.3 + 0.45 * close);
+  vec3 colour = mix(vec3(1.0, 0.13, 0.01), vec3(1.0, 0.6, 0.18), core * core) * core * mix(4.9, 2.3, close);
+  gl_FragColor = vec4(colour, smoothstep(0.02, 0.25 + 0.45 * close, heat) * (1.0 - 0.35 * close));
   #include <fog_fragment>`;
 
 // Glow: aInfo.x = strength, aInfo.y = flicker seed (0 = steady).
@@ -76,7 +83,7 @@ const GLOW_BODY = `
   #ifdef USE_FOG
     strength *= exp(-pow(fogDensity * 0.6 * length(vFogRay), 2.0));
   #endif
-  gl_FragColor = vec4(vTint * strength, 1.0);`;
+  gl_FragColor = vec4(vTint, strength);`;
 
 const create = (uniforms, motion, body, blending) =>
   new THREE.ShaderMaterial({

@@ -9,8 +9,8 @@ const CAVE_IN = MOMENTS.findIndex(({ name }) => name === 'tunnelCaveIn');
 const ROCK_LANDS_AFTER = 35;
 
 /** Plays the scripted set-pieces and announces every crash through `debrisLand` and dust. */
-export function createMoments({ scene, track, events, particles }, materials) {
-  const builders = createActors(track, materials);
+export function createMoments({ scene, track, events, particles }, materials, models) {
+  const builders = createActors(track, materials, models);
   const actors = MOMENTS.map(({ name }) => builders[name]());
   for (const { meshes } of actors) {
     for (const mesh of meshes) {
