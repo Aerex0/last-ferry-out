@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { HANDLING } from '../config.js';
 import { clamp, damp } from '../core/math.js';
+import { createBodyBounce } from './bodyBounce.js';
 import { createCarModel } from './carModel.js';
 import { createDamage } from './damage.js';
 import { createEmitters } from './emitters.js';
@@ -13,6 +14,7 @@ const MAX_VISUAL_SPIN = 38;
 const LOWEST_BODY = -0.09;
 const REFLECTION_LAYER = 1;
 const WING = { from: 35, range: 25, travel: 0.055, airbrake: 0.05 };
+const BOUNCE_LEAN = 0.32;
 
 /** The visible car, posed from the player's chassis transform and wheel states. */
 export function createVehicle(ctx) {
@@ -32,6 +34,7 @@ export function createVehicle(ctx) {
   const orientation = new THREE.Quaternion();
   const attitude = new THREE.Euler(0, 0, 0, 'YXZ');
   const spins = WHEELS.map(() => 0);
+  const bounce = createBodyBounce(ctx.events);
 
   const poseBody = (view) => {
     const { x, y, z, w } = view.orientation;
@@ -40,8 +43,8 @@ export function createVehicle(ctx) {
     object.rotation.y = attitude.y;
 
     const suspension = (view.position.y - view.y) * VISUAL_TRAVEL;
-    model.body.position.y = view.y + Math.max(LOWEST_BODY, suspension);
-    model.body.rotation.set(attitude.x * VISUAL_LEAN, 0, attitude.z * VISUAL_LEAN);
+    model.body.position.y = view.y + Math.max(LOWEST_BODY, suspension) + bounce.height;
+    model.body.rotation.set(attitude.x * VISUAL_LEAN, 0, attitude.z * VISUAL_LEAN + bounce.height * bounce.side * BOUNCE_LEAN);
   };
 
   const poseWheels = (dt, view) => {
@@ -59,6 +62,7 @@ export function createVehicle(ctx) {
   };
 
   const update = (dt, view, atmosphere) => {
+    bounce.update(dt);
     poseBody(view);
     poseWheels(dt, view);
     poseWing(dt, view);
